@@ -13,8 +13,10 @@ jobs:
       - name: Ambil file proyek
         uses: actions/checkout@v4
 
-      - name: Perbaiki atribut XML layout jika ada
-        run: sed -i 's/:paddingLeft=/android:paddingLeft=/g' app/Resources/layout/activity_main.xml
+      - name: Perbaiki atribut XML & referensi plugin
+        run: |
+          sed -i 's/:paddingLeft=/android:paddingLeft=/g' app/Resources/layout/activity_main.xml
+          sed -i '/Sound\.OggVorbis/d' app/OpenBveAndroid.csproj
 
       - name: Siapkan .NET 8 SDK
         uses: actions/setup-dotnet@v4
@@ -62,10 +64,10 @@ jobs:
       - name: Compile & Bungkus Jadi APK
         run: |
           cd app
-          dotnet publish -c Release -f net8.0-android
+          dotnet publish -c Release -f net8.0-android -p:CheckEolWorkloads=false
 
       - name: Unggah Hasil APK
         uses: actions/upload-artifact@v4
         with:
           name: OpenBVE-Android-APK
-          path: app/bin/Release/net8.0-android/publish/*-Signed.apk
+          path: app/bin/Release/net8.0-android/**/*-Signed.apk

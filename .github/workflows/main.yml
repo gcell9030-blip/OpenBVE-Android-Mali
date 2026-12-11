@@ -42,12 +42,32 @@ jobs:
 
       - name: Unduh Source Code OpenBVE & Restore NuGet Packages
         run: |
-          sudo apt-get update && sudo apt-get install -y mono-devel ca-certificates-mono
-          if command -v cert-sync >/dev/null 2>&1; then sudo cert-sync /etc/ssl/certs/ca-certificates.crt; fi
+          sudo apt-get update && sudo apt-get install -y mono-devel
           git clone --depth 1 https://github.com/leezer3/OpenBVE.git src-openbve
+          python3 - << 'EOF'
+          import glob, os, urllib.request, xml.etree.ElementTree as ET
+          os.makedirs('/tmp/nuget-cache', exist_ok=True)
+          pkgs = set()
+          for cfg in glob.glob('src-openbve/**/packages.config', recursive=True):
+              for p in ET.parse(cfg).getroot().findall('package'):
+                  pkgs.add((p.attrib['id'], p.attrib['version']))
+          for pid, ver in sorted(pkgs):
+              lid, lver = pid.lower(), ver.lower()
+              fname = f"{lid}.{lver}.nupkg"
+              urllib.request.urlretrieve(f"https://api.nuget.org/v3-flatcontainer/{lid}/{lver}/{fname}", f"/tmp/nuget-cache/{fname}")
+          EOF
+          cat << 'EOF' > /tmp/NuGet.Config
+          <?xml version="1.0" encoding="utf-8"?>
+          <configuration>
+            <packageSources>
+              <clear />
+              <add key="local" value="/tmp/nuget-cache" />
+            </packageSources>
+          </configuration>
+          EOF
           curl -sL https://dist.nuget.org/win-x86-commandline/latest/nuget.exe -o /tmp/nuget.exe
           SLN_FILE=$(find src-openbve -name "OpenBVE.sln" | head -n 1)
-          mono /tmp/nuget.exe restore "$SLN_FILE" -PackagesDirectory src-openbve/packages -NonInteractive
+          mono /tmp/nuget.exe restore "$SLN_FILE" -ConfigFile /tmp/NuGet.Config -PackagesDirectory src-openbve/packages -NonInteractive
 
       - name: Compile GL4ES, SDL2 & OpenAL (arm64-v8a)
         run: |

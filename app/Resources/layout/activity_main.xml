@@ -1,0 +1,300 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical"
+    android:background="#EFEFEF"
+    android:padding="8dp">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="38dp"
+        android:orientation="horizontal"
+        android:background="#DCDCDC"
+        android:padding="2dp">
+
+        <Button
+            android:id="@+id/btnTabStart"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:text="Start New Game"
+            android:textSize="12sp"
+            android:textAllCaps="false"
+            android:backgroundTint="#FFFFFF"
+            android:textColor="#111111" />
+
+        <Button
+            android:id="@+id/btnTabOptions"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:text="Options"
+            android:textSize="12sp"
+            android:textAllCaps="false"
+            android:backgroundTint="#E2E2E2"
+            android:textColor="#333333" />
+
+        <Button
+            android:id="@+id/btnTabControls"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:text="Controls"
+            android:textSize="12sp"
+            android:textAllCaps="false"
+            android:backgroundTint="#E2E2E2"
+            android:textColor="#333333" />
+    </LinearLayout>
+
+    <FrameLayout
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:layout_marginTop="6dp"
+        android:background="#FFFFFF"
+        android:padding="6dp">
+
+        <LinearLayout
+            android:id="@+id/panelStart"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:orientation="horizontal">
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
+                android:orientation="vertical"
+                android:paddingRight="4dp">
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="Route selection (/sdcard/OpenBVE/Railway/Route)"
+                    android:textStyle="bold"
+                    android:textSize="11sp"
+                    android:textColor="#222222" />
+
+                <ListView
+                    android:id="@+id/listRoutes"
+                    android:layout_width="match_parent"
+                    android:layout_height="0dp"
+                    android:layout_weight="1"
+                    android:background="#F9F9F9"
+                    android:choiceMode="singleChoice" />
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="88dp"
+                    android:orientation="horizontal"
+                    android:layout_marginTop="4dp"
+                    android:background="#F3F3F3"
+                    android:padding="4dp">
+
+                    <ImageView
+                        android:id="@+id/imgRoutePreview"
+                        android:layout_width="120dp"
+                        android:layout_height="match_parent"
+                        android:scaleType="centerCrop"
+                        android:background="#CCCCCC" />
+
+                    <ScrollView
+                        android:layout_width="0dp"
+                        android:layout_height="match_parent"
+                        android:layout_weight="1"
+                        android:paddingLeft="6dp">
+
+                        <TextView
+                            android:id="@+id/txtRouteDesc"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:text="Pilih rute dari daftar di atas..."
+                            android:textSize="11sp"
+                            android:textColor="#222222" />
+                    </ScrollView>
+                </LinearLayout>
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
+                android:orientation="vertical"
+                android:paddingLeft="4dp">
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="Train selection (/sdcard/OpenBVE/Train)"
+                    android:textStyle="bold"
+                    android:textSize="11sp"
+                    android:textColor="#222222" />
+
+                <ListView
+                    android:id="@+id/listTrains"
+                    android:layout_width="match_parent"
+                    android:layout_height="0dp"
+                    android:layout_weight="1"
+                    android:background="#F9F9F9"
+                    android:choiceMode="singleChoice" />
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="88dp"
+                    android:orientation="horizontal"
+                    android:layout_marginTop="4dp"
+                    android:background="#F3F3F3"
+                    android:padding="4dp">
+
+                    <ImageView
+                        android:id="@+id/imgTrainPreview"
+                        android:layout_width="120dp"
+                        android:layout_height="match_parent"
+                        android:scaleType="centerCrop"
+                        android:background="#CCCCCC" />
+
+                    <ScrollView
+                        android:layout_width="0dp"
+                        android:layout_height="match_parent"
+                        android:layout_weight="1"
+                        :paddingLeft="6dp">
+
+                        <TextView
+                            android:id="@+id/txtTrainDesc"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:text="Pilih kereta dari daftar di atas..."
+                            android:textSize="11sp"
+                            android:textColor="#222222" />
+                    </ScrollView>
+                </LinearLayout>
+            </LinearLayout>
+        </LinearLayout>
+
+        <ScrollView
+            android:id="@+id/panelOptions"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:visibility="gone"
+            android:padding="8dp">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical">
+
+                <TextView
+                    android:id="@+id/txtViewDistVal"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="Viewing Distance (Jarak Pandang): 600 m"
+                    android:textStyle="bold"
+                    android:textColor="#111111" />
+
+                <SeekBar
+                    android:id="@+id/seekViewDist"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:max="800"
+                    android:progress="200"
+                    android:layout_marginBottom="12dp" />
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="Resolusi Tekstur GL4ES (Optimasi RAM 4 GB):"
+                    android:textStyle="bold"
+                    android:textColor="#111111" />
+
+                <Spinner
+                    android:id="@+id/spinTexQuality"
+                    android:layout_width="match_parent"
+                    android:layout_height="40dp"
+                    android:layout_marginBottom="12dp" />
+
+                <Switch
+                    android:id="@+id/swVsync"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="Aktifkan VSync (Kunci FPS Stabil)"
+                    android:checked="true" />
+            </LinearLayout>
+        </ScrollView>
+
+        <ScrollView
+            android:id="@+id/panelControls"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:visibility="gone"
+            android:padding="8dp">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical">
+
+                <Switch
+                    android:id="@+id/swMouseMascon"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="Gunakan Roda Scroll Mouse OTG untuk Tuas Gas/Rem (Z / A)"
+                    android:checked="true"
+                    android:layout_marginBottom="12dp" />
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="Sensitivitas Putaran Scroll Mascon:"
+                    android:textStyle="bold"
+                    android:textColor="#111111" />
+
+                <Spinner
+                    android:id="@+id/spinMouseSensi"
+                    android:layout_width="match_parent"
+                    android:layout_height="40dp"
+                    android:layout_marginBottom="12dp" />
+
+                <Switch
+                    android:id="@+id/swTouchOverlay"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="Tampilkan Slider Mascon &amp; Tombol Sentuh di Layar"
+                    android:checked="true" />
+            </LinearLayout>
+        </ScrollView>
+    </FrameLayout>
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="42dp"
+        android:orientation="horizontal"
+        android:gravity="center_vertical"
+        android:layout_marginTop="6dp">
+
+        <TextView
+            android:id="@+id/txtSelectedSummary"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="Folder Add-ons: /sdcard/OpenBVE"
+            android:textSize="11sp"
+            android:textColor="#222222"
+            android:maxLines="1" />
+
+        <Spinner
+            android:id="@+id/spinEncoding"
+            android:layout_width="150dp"
+            android:layout_height="38dp"
+            android:layout_marginRight="8dp" />
+
+        <Button
+            android:id="@+id/btnStart"
+            android:layout_width="120dp"
+            android:layout_height="40dp"
+            android:text="Start"
+            android:textStyle="bold"
+            android:textColor="#FFFFFF"
+            android:backgroundTint="#1E6FD9" />
+    </LinearLayout>
+</LinearLayout>

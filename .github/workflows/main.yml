@@ -13,7 +13,7 @@ jobs:
       - name: Ambil file proyek
         uses: actions/checkout@v4
 
-      - name: Perbaiki atribut XML, kode EGL, Line Tracer & referensi plugin
+      - name: Perbaiki atribut XML, kode EGL, Safe Line Tracer & referensi plugin
         run: |
           python3 - << 'EOF'
           import os, re
@@ -78,92 +78,52 @@ jobs:
           '''
           open('app/CrashLogger.cs', 'w', encoding='utf-8').write(logger_cs)
 
-          def instrument_oncreate(code):
-              m = re.search(r'\bOnCreate\s*\([^)]*\)\s*\{', code)
-              if not m:
-                  return code
-              start_brace = m.end() - 1
-              i = start_brace
-              n = len(code)
-              brace_depth = 0
-              paren_depth = 0
-              in_str = None
-              in_line_comment = False
-              in_block_comment = False
-              out = []
-              line_no = code[:start_brace].count('\n') + 1
-
-              while i < n:
-                  ch = code[i]
-                  nxt = code[i+1] if i + 1 < n else ''
-                  out.append(ch)
-                  if ch == '\n':
-                      line_no += 1
-                      in_line_comment = False
-                      i += 1
-                      continue
-                  if in_line_comment:
-                      i += 1
-                      continue
-                  if in_block_comment:
-                      if ch == '*' and nxt == '/':
-                          out.append('/')
-                          in_block_comment = False
-                          i += 2
-                          continue
-                      i += 1
-                      continue
-                  if in_str:
-                      if ch == '\\' and in_str in ('"', "'"):
-                          if i + 1 < n:
-                              out.append(nxt)
-                              i += 2
-                              continue
-                      elif ch == in_str:
-                          in_str = None
-                      i += 1
-                      continue
-
-                  if ch == '/' and nxt == '/':
-                      out.append('/')
-                      in_line_comment = True
-                      i += 2
-                      continue
-                  if ch == '/' and nxt == '*':
-                      out.append('*')
-                      in_block_comment = True
-                      i += 2
-                      continue
-                  if ch in ('"', "'"):
-                      in_str = ch
-                      i += 1
-                      continue
-
-                  if ch == '{':
-                      brace_depth += 1
-                  elif ch == '}':
-                      brace_depth -= 1
-                      if brace_depth == 0:
-                          i += 1
-                          break
-                  elif ch == '(':
-                      paren_depth += 1
-                  elif ch == ')':
-                      paren_depth = max(0, paren_depth - 1)
-                  elif ch == ';' and brace_depth == 1 and paren_depth == 0:
-                      rest = code[i+1:].lstrip()
-                      if not re.match(r'^(else|catch|finally)\b', rest):
-                          out.append(f' OpenBveAndroid.CrashLogger.Log("OnCreate passed L{line_no}");')
-                  i += 1
-
-              out.append(code[i:])
-              return ''.join(out)
-
           sim = 'app/SimulationActivity.cs'
           if os.path.exists(sim):
               sc = open(sim, encoding='utf-8').read()
               sc = re.sub(r'(?<![.\w])EGLConfig\b', 'Javax.Microedition.Khronos.Egl.EGLConfig', sc)
-              sc = instrument_oncreate(sc)
+              lines = sc.splitlines()
+              new_lines = []
+              in_oncreate = False
+              method_indent = ""
+              body_indent = None
+              prev_sig = "{"
+
+              for idx, line in enumerate(lines, 1):
+                  stripped = line.strip()
+                  indent = line[:len(line) - len(line.lstrip())]
+
+                  if not in_oncreate and re.search(r'\bOnCreate\s*\(', line):
+                      in_oncreate = True
+                      method_indent = indent
+                      new_lines.append(line)
+                      continue
+
+                  if in_oncreate:
+                      if stripped == "{" and indent == method_indent:
+                          new_lines.append(line)
+                          prev_sig = "{"
+                          continue
+                      if stripped == "}" and indent == method_indent:
+                          in_oncreate = False
+                          new_lines.append(line)
+                          continue
+
+                      if body_indent is None and stripped and not stripped.startswith("//"):
+                          body_indent = indent
+
+                      if (body_indent is not None and indent == body_indent and stripped
+                          and not stripped.startswith(("//", "/*", "*", "{", "}", "else", "catch", "finally"))
+                          and prev_sig.endswith((";", "{", "}"))):
+                          safe_txt = stripped.replace('\\', '\\\\').replace('"', "'")[:60]
+                          new_lines.append(f'{indent}OpenBveAndroid.CrashLogger.Log("L{idx}: {safe_txt}");')
+
+                      if stripped and not stripped.startswith("//"):
+                          prev_sig = stripped
+
+                  new_lines.append(line)
+
+              sc = '\n'.join(new_lines) + '\n'
               sc = re.sub(r'(OnSurfaceCreated\s*\([^)]*\)\s*\{)', r'\1\n                OpenBveAndroid.CrashLogger.Log("GL.OnSurfaceCreated");', sc)
               sc = re.sub(r'(OnSurfaceChanged\s*\([^)]*\)\s*\{)', r'\1\n                OpenBveAndroid.CrashLogger.Log("GL.OnSurfaceChanged");', sc)
               open(sim, 'w', encoding='utf-8').write(sc)
@@ -188,7 +148,6 @@ jobs:
               mc = re.sub(r'(StartActivity\s*\([^)]*\);)', r'OpenBveAndroid.CrashLogger.Log("Launching SimulationActivity");\n            \1', mc)
               open(ma, 'w', encoding='utf-8').write(mc)
           EOF
-          nl -ba app/SimulationActivity.cs
           sed -i '/Sound\.OggVorbis/d' app/OpenBveAndroid.csproj
 
       - name: Siapkan .NET 8 SDK

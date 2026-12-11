@@ -13,7 +13,7 @@ jobs:
       - name: Ambil file proyek
         uses: actions/checkout@v4
 
-      - name: Perbaiki atribut XML & referensi plugin
+      - name: Perbaiki atribut XML, kode EGL & referensi plugin
         run: |
           python3 - << 'EOF'
           import re
@@ -25,6 +25,11 @@ jobs:
               s = s.replace('xmlns:android="http://schemas.android.com/apk/res/android"',
                             'xmlns:android="http://schemas.android.com/apk/res/android"\n    xmlns:app="http://schemas.android.com/apk/res-auto"', 1)
           open(p, 'w', encoding='utf-8').write(s)
+
+          sim = 'app/SimulationActivity.cs'
+          sc = open(sim, encoding='utf-8').read()
+          sc = re.sub(r'(?<![.\w])EGLConfig\b', 'Javax.Microedition.Khronos.Egl.EGLConfig', sc)
+          open(sim, 'w', encoding='utf-8').write(sc)
           EOF
           sed -i '/Sound\.OggVorbis/d' app/OpenBveAndroid.csproj
 

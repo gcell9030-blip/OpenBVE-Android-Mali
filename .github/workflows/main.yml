@@ -231,8 +231,17 @@ jobs:
           mkdir -p "$GITHUB_WORKSPACE/app/Java/org/libsdl"
           cp -r SDL/android-project/app/src/main/java/org/libsdl/app "$GITHUB_WORKSPACE/app/Java/org/libsdl/"
           python3 - << 'EOF'
-          import os
-          csproj = os.path.join(os.environ['GITHUB_WORKSPACE'], 'app', 'OpenBveAndroid.csproj')
+          import glob, os, re
+          ws = os.environ['GITHUB_WORKSPACE']
+          for jf in glob.glob(os.path.join(ws, 'app/Java/org/libsdl/app/*.java')):
+              s = open(jf, encoding='utf-8').read()
+              s = re.sub(
+                  r'Arrays\.stream\((\w+)\)\.forEach\((\w+)\s*->\s*([^;]+)\);',
+                  r'for (AudioDeviceInfo \2 : \1) { \3; }',
+                  s
+              )
+              open(jf, 'w', encoding='utf-8').write(s)
+          csproj = os.path.join(ws, 'app', 'OpenBveAndroid.csproj')
           txt = open(csproj, encoding='utf-8').read()
           if 'AndroidJavaSource' not in txt:
               txt = txt.replace('</Project>', '  <ItemGroup>\n    <AndroidJavaSource Include="Java/**/*.java" />\n  </ItemGroup>\n</Project>')

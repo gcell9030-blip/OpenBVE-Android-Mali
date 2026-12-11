@@ -55,7 +55,12 @@ jobs:
           sudo apt-get update && sudo apt-get install -y mono-devel
           git clone --depth 1 https://github.com/leezer3/OpenBVE.git src-openbve
           python3 - << 'EOF'
-          import glob, os, urllib.request, xml.etree.ElementTree as ET
+          import glob, os, re, urllib.request, xml.etree.ElementTree as ET
+          for csproj in glob.glob('src-openbve/source/Plugins/**/*.csproj', recursive=True):
+              txt = open(csproj, encoding='utf-8').read()
+              txt = txt.replace('<Move ', '<Copy ')
+              txt = re.sub(r'<PostBuildEvent>.*?</PostBuildEvent>', '', txt, flags=re.DOTALL)
+              open(csproj, 'w', encoding='utf-8').write(txt)
           os.makedirs('/tmp/nuget-cache', exist_ok=True)
           pkgs = set()
           for cfg in glob.glob('src-openbve/**/packages.config', recursive=True):

@@ -43,10 +43,11 @@ jobs:
       - name: Unduh Source Code OpenBVE & Restore NuGet Packages
         run: |
           sudo apt-get update && sudo apt-get install -y mono-devel
+          sudo cert-sync /etc/ssl/certs/ca-certificates.crt
           git clone --depth 1 https://github.com/leezer3/OpenBVE.git src-openbve
           curl -sL https://dist.nuget.org/win-x86-commandline/latest/nuget.exe -o /tmp/nuget.exe
-          SLN_FILE=$(find src-openbve -maxdepth 2 -name "*.sln" | head -n 1)
-          mono /tmp/nuget.exe restore "$SLN_FILE" -PackagesDirectory src-openbve/packages
+          SLN_FILE=$(find src-openbve -name "OpenBVE.sln" | head -n 1)
+          mono /tmp/nuget.exe restore "$SLN_FILE" -PackagesDirectory src-openbve/packages -NonInteractive
 
       - name: Compile GL4ES, SDL2 & OpenAL (arm64-v8a)
         run: |

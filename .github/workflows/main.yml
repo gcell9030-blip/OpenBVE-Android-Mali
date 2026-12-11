@@ -240,6 +240,11 @@ jobs:
                   r'for (AudioDeviceInfo \2 : \1) { \3; }',
                   s
               )
+              s = re.sub(
+                  r'return\s+Arrays\.stream\((\w+)\)\s*\.filter\((\w+)\s*->\s*([^)]+)\)\s*\.findFirst\(\)\s*\.orElse\(null\);',
+                  r'for (AudioDeviceInfo \2 : \1) { if (\3) return \2; } return null;',
+                  s
+              )
               open(jf, 'w', encoding='utf-8').write(s)
           csproj = os.path.join(ws, 'app', 'OpenBveAndroid.csproj')
           txt = open(csproj, encoding='utf-8').read()

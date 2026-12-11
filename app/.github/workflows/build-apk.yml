@@ -1,0 +1,73 @@
+name: Build OpenBVE Android APK
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Ambil file proyek
+        uses: actions/checkout@v4
+
+      - name: Siapkan .NET 8 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Siapkan JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Pasang .NET Android Workload
+        run: dotnet workload install android
+
+      - name: Siapkan Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Pasang Android NDK, CMake & Ninja
+        run: |
+          sudo apt-get update && sudo apt-get install -y ninja-build cmake
+          yes | sdkmanager --licenses > /dev/null 2>&1 || true
+          sdkmanager "ndk;26.3.11579264"
+
+      - name: Unduh Source Code OpenBVE
+        run: git clone --depth 1 https://github.com/leezer3/OpenBVE.git src-openbve
+
+      - name: Compile GL4ES, SDL2 & OpenAL (arm64-v8a)
+        run: |
+          mkdir -p app/Libs/arm64-v8a native-build
+          cd native-build
+          TOOLCHAIN="$ANDROID_HOME/ndk/26.3.11579264/build/cmake/android.toolchain.cmake"
+          OUT_LIBS="$GITHUB_WORKSPACE/app/Libs/arm64-v8a"
+
+          git clone --depth 1 https://github.com/ptitSeb/gl4es.git
+          cmake -S gl4es -B build-gl4es -G Ninja -DCMAKE_TOOLCHAIN_FILE="$TOOLCHAIN" -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-26 -DNOX11=ON -DGLX_STUBS=ON -DEGL_WRAPPER=ON -DSTATICLIB=OFF
+          cmake --build build-gl4es
+          find build-gl4es -name "libGL.so" -exec cp {} "$OUT_LIBS/libGL.so" \;
+
+          git clone --depth 1 --branch release-2.30.9 https://github.com/libsdl-org/SDL.git
+          cmake -S SDL -B build-sdl2 -G Ninja -DCMAKE_TOOLCHAIN_FILE="$TOOLCHAIN" -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-26 -DSDL_STATIC=OFF
+          cmake --build build-sdl2
+          find build-sdl2 -name "libSDL2.so" -exec cp {} "$OUT_LIBS/libSDL2.so" \;
+
+          git clone --depth 1 https://github.com/kcat/openal-soft.git
+          cmake -S openal-soft -B build-openal -G Ninja -DCMAKE_TOOLCHAIN_FILE="$TOOLCHAIN" -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-26 -DALSOFT_UTILS=OFF -DALSOFT_EXAMPLES=OFF
+          cmake --build build-openal
+          find build-openal -name "libopenal.so" -exec cp {} "$OUT_LIBS/libopenal.so" \;
+
+      - name: Compile & Bungkus Jadi APK
+        run: |
+          cd app
+          dotnet publish -c Release -f net8.0-android
+
+      - name: Unggah Hasil APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: OpenBVE-Android-APK
+          path: app/bin/Release/net8.0-android/publish/*-Signed.apk

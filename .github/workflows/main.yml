@@ -231,10 +231,11 @@ jobs:
           mkdir -p "$GITHUB_WORKSPACE/app/Java/org/libsdl"
           cp -r SDL/android-project/app/src/main/java/org/libsdl/app "$GITHUB_WORKSPACE/app/Java/org/libsdl/"
           python3 - << 'EOF'
-          csproj = "$GITHUB_WORKSPACE/app/OpenBveAndroid.csproj"
+          import os
+          csproj = os.path.join(os.environ['GITHUB_WORKSPACE'], 'app', 'OpenBveAndroid.csproj')
           txt = open(csproj, encoding='utf-8').read()
           if 'AndroidJavaSource' not in txt:
-              txt = txt.replace('</Project>', '  <ItemGroup>\n    <AndroidJavaSource Include="Java\\**\\*.java" />\n  </ItemGroup>\n</Project>')
+              txt = txt.replace('</Project>', '  <ItemGroup>\n    <AndroidJavaSource Include="Java/**/*.java" />\n  </ItemGroup>\n</Project>')
               open(csproj, 'w', encoding='utf-8').write(txt)
           EOF
 

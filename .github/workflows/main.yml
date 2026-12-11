@@ -40,18 +40,13 @@ jobs:
       - name: Setujui Lisensi Android SDK Bawaan
         run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
 
-      - name: Unduh Source Code OpenBVE & Pustaka .NET 4.8
+      - name: Unduh Source Code OpenBVE & Restore NuGet Packages
         run: |
           sudo apt-get update && sudo apt-get install -y mono-devel
           git clone --depth 1 https://github.com/leezer3/OpenBVE.git src-openbve
-          MONO_API=$(ls -d /usr/lib/mono/*-api | sort -V | tail -n 1)
-          cat << EOF > src-openbve/Directory.Build.props
-          <Project>
-            <PropertyGroup>
-              <FrameworkPathOverride>$MONO_API/</FrameworkPathOverride>
-            </PropertyGroup>
-          </Project>
-          EOF
+          curl -sL https://dist.nuget.org/win-x86-commandline/latest/nuget.exe -o /tmp/nuget.exe
+          SLN_FILE=$(find src-openbve -maxdepth 2 -name "*.sln" | head -n 1)
+          mono /tmp/nuget.exe restore "$SLN_FILE" -PackagesDirectory src-openbve/packages
 
       - name: Compile GL4ES, SDL2 & OpenAL (arm64-v8a)
         run: |

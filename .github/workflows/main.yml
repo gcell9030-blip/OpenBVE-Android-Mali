@@ -241,11 +241,14 @@ jobs:
                   s
               )
               s = re.sub(
-                  r'return\s+Arrays\.stream\((\w+)\)\s*\.filter\((\w+)\s*->\s*([^)]+)\)\s*\.findFirst\(\)\s*\.orElse\(null\);',
-                  r'for (AudioDeviceInfo \2 : \1) { if (\3) return \2; } return null;',
+                  r'return\s+Arrays\.stream\((\w+)\)\s*\.filter\((\w+)\s*->\s*\2\.getId\(\)\s*==\s*(\w+)\)\s*\.findFirst\(\)\s*\.orElse\(null\);',
+                  r'for (AudioDeviceInfo \2 : \1) { if (\2.getId() == \3) return \2; } return null;',
                   s
               )
               open(jf, 'w', encoding='utf-8').write(s)
+              for i, ln in enumerate(s.splitlines(), 1):
+                  if '->' in ln and not ln.strip().startswith('//'):
+                      print(f"WARNING lambda in {jf}:{i}: {ln}")
           csproj = os.path.join(ws, 'app', 'OpenBveAndroid.csproj')
           txt = open(csproj, encoding='utf-8').read()
           if 'AndroidJavaSource' not in txt:

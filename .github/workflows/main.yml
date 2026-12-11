@@ -13,46 +13,81 @@ jobs:
       - name: Ambil file proyek
         uses: actions/checkout@v4
 
-      - name: Perbaiki atribut XML, kode EGL, Crash Logger & referensi plugin
+      - name: Perbaiki atribut XML, kode EGL, Trace Logger & referensi plugin
         run: |
           python3 - << 'EOF'
-          import re
+          import os, re
 
           p = 'app/Resources/layout/activity_main.xml'
-          s = open(p, encoding='utf-8').read()
-          s = re.sub(r'(?:android)+:', 'android:', s)
-          s = re.sub(r'(\s):([a-zA-Z_][\w.-]*=)', r'\1android:\2', s)
-          if 'app:' in s and 'xmlns:app=' not in s:
-              s = s.replace('xmlns:android="http://schemas.android.com/apk/res/android"',
-                            'xmlns:android="http://schemas.android.com/apk/res/android"\n    xmlns:app="http://schemas.android.com/apk/res-auto"', 1)
-          open(p, 'w', encoding='utf-8').write(s)
+          if os.path.exists(p):
+              s = open(p, encoding='utf-8').read()
+              s = re.sub(r'(?:android)+:', 'android:', s)
+              s = re.sub(r'(\s):([a-zA-Z_][\w.-]*=)', r'\1android:\2', s)
+              if 'app:' in s and 'xmlns:app=' not in s:
+                  s = s.replace('xmlns:android="http://schemas.android.com/apk/res/android"',
+                                'xmlns:android="http://schemas.android.com/apk/res/android"\n    xmlns:app="http://schemas.android.com/apk/res-auto"', 1)
+              open(p, 'w', encoding='utf-8').write(s)
+
+          logger_cs = '''using System;
+          using System.IO;
+          using Android.App;
+
+          namespace OpenBveAndroid
+          {
+              public static class CrashLogger
+              {
+                  public static void Log(string msg)
+                  {
+                      string line = $"[{DateTime.Now:HH:mm:ss.fff}] {msg}\\n";
+                      try
+                      {
+                          var extDir = Application.Context?.GetExternalFilesDir(null)?.AbsolutePath;
+                          if (!string.IsNullOrEmpty(extDir))
+                          {
+                              Directory.CreateDirectory(extDir);
+                              File.AppendAllText(Path.Combine(extDir, "openbve_trace.txt"), line);
+                          }
+                      }
+                      catch { }
+                      try
+                      {
+                          var dlDir = Android.OS.Environment.GetExternalStoragePublicDirectory(Android.OS.Environment.DirectoryDownloads)?.AbsolutePath ?? "/sdcard/Download";
+                          File.AppendAllText(Path.Combine(dlDir, "openbve_trace.txt"), line);
+                      }
+                      catch { }
+                  }
+              }
+          }
+          '''
+          open('app/CrashLogger.cs', 'w', encoding='utf-8').write(logger_cs)
 
           sim = 'app/SimulationActivity.cs'
-          sc = open(sim, encoding='utf-8').read()
-          sc = re.sub(r'(?<![.\w])EGLConfig\b', 'Javax.Microedition.Khronos.Egl.EGLConfig', sc)
-          open(sim, 'w', encoding='utf-8').write(sc)
+          if os.path.exists(sim):
+              sc = open(sim, encoding='utf-8').read()
+              sc = re.sub(r'(?<![.\w])EGLConfig\b', 'Javax.Microedition.Khronos.Egl.EGLConfig', sc)
+              sc = re.sub(r'(base\.OnCreate\([^)]*\);)', r'\1\n            OpenBveAndroid.CrashLogger.Log("SimulationActivity.OnCreate");', sc)
+              sc = re.sub(r'(OnSurfaceCreated\s*\([^)]*\)\s*\{)', r'\1\n                OpenBveAndroid.CrashLogger.Log("GL.OnSurfaceCreated");', sc)
+              sc = re.sub(r'(OnSurfaceChanged\s*\([^)]*\)\s*\{)', r'\1\n                OpenBveAndroid.CrashLogger.Log("GL.OnSurfaceChanged");', sc)
+              open(sim, 'w', encoding='utf-8').write(sc)
 
           ma = 'app/MainActivity.cs'
-          mc = open(ma, encoding='utf-8').read()
-          hook = '''
-              static MainActivity()
-              {
-                  System.AppDomain.CurrentDomain.UnhandledException += (s, e) => {
-                      try {
-                          var dir = Android.OS.Environment.GetExternalStoragePublicDirectory(Android.OS.Environment.DirectoryDownloads)?.AbsolutePath ?? "/sdcard/Download";
-                          System.IO.File.WriteAllText(System.IO.Path.Combine(dir, "openbve_crash.txt"), e.ExceptionObject?.ToString() ?? "UnhandledException");
-                      } catch {}
-                  };
-                  Android.Runtime.AndroidEnvironment.UnhandledExceptionRaiser += (s, e) => {
-                      try {
-                          var dir = Android.OS.Environment.GetExternalStoragePublicDirectory(Android.OS.Environment.DirectoryDownloads)?.AbsolutePath ?? "/sdcard/Download";
-                          System.IO.File.WriteAllText(System.IO.Path.Combine(dir, "openbve_crash.txt"), e.Exception?.ToString() ?? "AndroidException");
-                      } catch {}
-                  };
-              }
-          '''
-          if 'static MainActivity()' not in mc:
-              mc = re.sub(r'(class\s+MainActivity[^{]*\{)', r'\1\n' + hook, mc, count=1)
+          if os.path.exists(ma):
+              mc = open(ma, encoding='utf-8').read()
+              hook = '''
+                  static MainActivity()
+                  {
+                      OpenBveAndroid.CrashLogger.Log("=== App Started ===");
+                      System.AppDomain.CurrentDomain.UnhandledException += (s, e) => {
+                          OpenBveAndroid.CrashLogger.Log("UNHANDLED: " + (e.ExceptionObject?.ToString() ?? "null"));
+                      };
+                      Android.Runtime.AndroidEnvironment.UnhandledExceptionRaiser += (s, e) => {
+                          OpenBveAndroid.CrashLogger.Log("ANDROID_ERR: " + (e.Exception?.ToString() ?? "null"));
+                      };
+                  }
+              '''
+              if 'static MainActivity()' not in mc:
+                  mc = re.sub(r'(class\s+MainActivity[^{]*\{)', r'\1\n' + hook, mc, count=1)
+              mc = re.sub(r'(StartActivity\s*\([^)]*\);)', r'OpenBveAndroid.CrashLogger.Log("Launching SimulationActivity");\n            \1', mc)
               open(ma, 'w', encoding='utf-8').write(mc)
           EOF
           sed -i '/Sound\.OggVorbis/d' app/OpenBveAndroid.csproj

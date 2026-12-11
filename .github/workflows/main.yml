@@ -45,7 +45,7 @@ jobs:
           OUT_LIBS="$GITHUB_WORKSPACE/app/Libs/arm64-v8a"
 
           git clone --depth 1 https://github.com/ptitSeb/gl4es.git
-          cmake -S gl4es -B build-gl4es -G Ninja -DCMAKE_TOOLCHAIN_FILE="$TOOLCHAIN" -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-26 -DNOX11=ON -DGLX_STUBS=ON -DEGL_WRAPPER=ON -DSTATICLIB=OFF
+          cmake -S gl4es -B build-gl4es -G Ninja -DCMAKE_TOOLCHAIN_FILE="$TOOLCHAIN" -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-26 -DNOX11=ON -DGLX_STUBS=ON -DEGL_WRAPPER=OFF -DDEFAULT_ES=2 -DSTATICLIB=OFF
           cmake --build build-gl4es
           find build-gl4es -name "libGL.so" -exec cp {} "$OUT_LIBS/libGL.so" \;
 
@@ -55,7 +55,7 @@ jobs:
           find build-sdl2 -name "libSDL2.so" -exec cp {} "$OUT_LIBS/libSDL2.so" \;
 
           git clone --depth 1 https://github.com/kcat/openal-soft.git
-          cmake -S openal-soft -B build-openal -G Ninja -DCMAKE_TOOLCHAIN_FILE="$TOOLCHAIN" -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-26 -DALSOFT_UTILS=OFF -DALSOFT_EXAMPLES=OFF
+          cmake -S openal-soft -B build-openal -G Ninja -DCMAKE_TOOLCHAIN_FILE="$TOOLCHAIN" -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-26 -DALSOFT_UTILS=OFF -DALSOFT_EXAMPLES=OFF -DALSOFT_TESTS=OFF
           cmake --build build-openal
           find build-openal -name "libopenal.so" -exec cp {} "$OUT_LIBS/libopenal.so" \;
 

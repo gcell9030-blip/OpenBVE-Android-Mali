@@ -23,6 +23,11 @@ jobs:
         with:
           dotnet-version: '8.0.x'
 
+      - name: Kunci Versi ke .NET 8 (global.json)
+        run: |
+          SDK8=$(dotnet --list-sdks | grep '^8\.0\.' | tail -n 1 | awk '{print $1}')
+          dotnet new globaljson --sdk-version "$SDK8" --force
+
       - name: Siapkan JDK 17
         uses: actions/setup-java@v4
         with:

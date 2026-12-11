@@ -15,7 +15,17 @@ jobs:
 
       - name: Perbaiki atribut XML & referensi plugin
         run: |
-          sed -i 's/:paddingLeft=/android:paddingLeft=/g' app/Resources/layout/activity_main.xml
+          python3 - << 'EOF'
+          import re
+          p = 'app/Resources/layout/activity_main.xml'
+          s = open(p, encoding='utf-8').read()
+          s = re.sub(r'(?:android)+:', 'android:', s)
+          s = re.sub(r'(\s):([a-zA-Z_][\w.-]*=)', r'\1android:\2', s)
+          if 'app:' in s and 'xmlns:app=' not in s:
+              s = s.replace('xmlns:android="http://schemas.android.com/apk/res/android"',
+                            'xmlns:android="http://schemas.android.com/apk/res/android"\n    xmlns:app="http://schemas.android.com/apk/res-auto"', 1)
+          open(p, 'w', encoding='utf-8').write(s)
+          EOF
           sed -i '/Sound\.OggVorbis/d' app/OpenBveAndroid.csproj
 
       - name: Siapkan .NET 8 SDK

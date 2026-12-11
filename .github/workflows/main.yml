@@ -42,8 +42,8 @@ jobs:
 
       - name: Unduh Source Code OpenBVE & Restore NuGet Packages
         run: |
-          sudo apt-get update && sudo apt-get install -y mono-devel
-          sudo cert-sync /etc/ssl/certs/ca-certificates.crt
+          sudo apt-get update && sudo apt-get install -y mono-devel ca-certificates-mono
+          if command -v cert-sync >/dev/null 2>&1; then sudo cert-sync /etc/ssl/certs/ca-certificates.crt; fi
           git clone --depth 1 https://github.com/leezer3/OpenBVE.git src-openbve
           curl -sL https://dist.nuget.org/win-x86-commandline/latest/nuget.exe -o /tmp/nuget.exe
           SLN_FILE=$(find src-openbve -name "OpenBVE.sln" | head -n 1)

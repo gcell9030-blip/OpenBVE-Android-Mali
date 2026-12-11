@@ -247,7 +247,7 @@ jobs:
               )
               open(jf, 'w', encoding='utf-8').write(s)
               for i, ln in enumerate(s.splitlines(), 1):
-                  if '->' in ln and not ln.strip().startswith('//'):
+                  if '->' in ln.split('//')[0]:
                       raise RuntimeError(f"Unreplaced lambda in {jf}:{i}: {ln}")
           csproj = os.path.join(ws, 'app', 'OpenBveAndroid.csproj')
           txt = open(csproj, encoding='utf-8').read()

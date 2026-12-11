@@ -13,10 +13,11 @@ jobs:
       - name: Ambil file proyek
         uses: actions/checkout@v4
 
-      - name: Perbaiki atribut XML, kode EGL & referensi plugin
+      - name: Perbaiki atribut XML, kode EGL, Crash Logger & referensi plugin
         run: |
           python3 - << 'EOF'
           import re
+
           p = 'app/Resources/layout/activity_main.xml'
           s = open(p, encoding='utf-8').read()
           s = re.sub(r'(?:android)+:', 'android:', s)
@@ -30,6 +31,29 @@ jobs:
           sc = open(sim, encoding='utf-8').read()
           sc = re.sub(r'(?<![.\w])EGLConfig\b', 'Javax.Microedition.Khronos.Egl.EGLConfig', sc)
           open(sim, 'w', encoding='utf-8').write(sc)
+
+          ma = 'app/MainActivity.cs'
+          mc = open(ma, encoding='utf-8').read()
+          hook = '''
+              static MainActivity()
+              {
+                  System.AppDomain.CurrentDomain.UnhandledException += (s, e) => {
+                      try {
+                          var dir = Android.OS.Environment.GetExternalStoragePublicDirectory(Android.OS.Environment.DirectoryDownloads)?.AbsolutePath ?? "/sdcard/Download";
+                          System.IO.File.WriteAllText(System.IO.Path.Combine(dir, "openbve_crash.txt"), e.ExceptionObject?.ToString() ?? "UnhandledException");
+                      } catch {}
+                  };
+                  Android.Runtime.AndroidEnvironment.UnhandledExceptionRaiser += (s, e) => {
+                      try {
+                          var dir = Android.OS.Environment.GetExternalStoragePublicDirectory(Android.OS.Environment.DirectoryDownloads)?.AbsolutePath ?? "/sdcard/Download";
+                          System.IO.File.WriteAllText(System.IO.Path.Combine(dir, "openbve_crash.txt"), e.Exception?.ToString() ?? "AndroidException");
+                      } catch {}
+                  };
+              }
+          '''
+          if 'static MainActivity()' not in mc:
+              mc = re.sub(r'(class\s+MainActivity[^{]*\{)', r'\1\n' + hook, mc, count=1)
+              open(ma, 'w', encoding='utf-8').write(mc)
           EOF
           sed -i '/Sound\.OggVorbis/d' app/OpenBveAndroid.csproj
 
@@ -59,6 +83,10 @@ jobs:
         run: |
           sudo apt-get update && sudo apt-get install -y mono-devel
           git clone --depth 1 https://github.com/leezer3/OpenBVE.git src-openbve
+          mkdir -p app/Assets
+          if [ -d "src-openbve/assets/Data" ]; then
+            cp -r src-openbve/assets/Data app/Assets/Data
+          fi
           python3 - << 'EOF'
           import glob, os, re, urllib.request, xml.etree.ElementTree as ET
           for csproj in glob.glob('src-openbve/source/Plugins/**/*.csproj', recursive=True):

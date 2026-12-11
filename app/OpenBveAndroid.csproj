@@ -1,0 +1,35 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0-android</TargetFramework>
+    <SupportedOSPlatformVersion>26</SupportedOSPlatformVersion>
+    <OutputType>Exe</OutputType>
+    <ApplicationId>com.custom.openbve</ApplicationId>
+    <ApplicationVersion>1</ApplicationVersion>
+    <ApplicationDisplayVersion>1.0</ApplicationDisplayVersion>
+    <RuntimeIdentifiers>android-arm64</RuntimeIdentifiers>
+    <AndroidPackageFormat>apk</AndroidPackageFormat>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <NoWarn>NU1701;CA1416</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <AndroidNativeLibrary Include="Libs\arm64-v8a\*.so" Abi="arm64-v8a" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\src-openbve\source\OpenBveApi\OpenBveApi.csproj" />
+    <ProjectReference Include="..\src-openbve\source\LibRender2\LibRender2.csproj" />
+    <ProjectReference Include="..\src-openbve\source\RouteManager2\RouteManager2.csproj" />
+    <ProjectReference Include="..\src-openbve\source\SoundManager\SoundManager.csproj" />
+    <ProjectReference Include="..\src-openbve\source\TrainManager\TrainManager.csproj" />
+    <ProjectReference Include="..\src-openbve\source\Plugins\Route.CsvRw\Route.CsvRw.csproj" />
+    <ProjectReference Include="..\src-openbve\source\Plugins\Route.Bve5\Route.Bve5.csproj" />
+    <ProjectReference Include="..\src-openbve\source\Plugins\Object.CsvB3d\Object.CsvB3d.csproj" />
+    <ProjectReference Include="..\src-openbve\source\Plugins\Object.DirectX\Object.DirectX.csproj" />
+    <ProjectReference Include="..\src-openbve\source\Plugins\Object.Animated\Object.Animated.csproj" />
+    <ProjectReference Include="..\src-openbve\source\Plugins\Texture.BmpGifJpegPngTiff\Texture.BmpGifJpegPngTiff.csproj" />
+    <ProjectReference Include="..\src-openbve\source\Plugins\Texture.Dds\Texture.Dds.csproj" />
+    <ProjectReference Include="..\src-openbve\source\Plugins\Sound.RiffWave\Sound.RiffWave.csproj" />
+    <ProjectReference Include="..\src-openbve\source\Plugins\Sound.OggVorbis\Sound.OggVorbis.csproj" />
+  </ItemGroup>
+</Project>

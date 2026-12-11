@@ -115,7 +115,7 @@ jobs:
       - name: Compile & Bungkus Jadi APK
         run: |
           cd app
-          dotnet publish -c Release -f net8.0-android -p:CheckEolWorkloads=false -p:AllowUnsafeBlocks=true
+          dotnet publish -c Release -f net8.0-android -p:CheckEolWorkloads=false -p:AllowUnsafeBlocks=true -p:RunAOTCompilation=false -p:AndroidEnableProfiledAot=false -p:PublishTrimmed=false
 
       - name: Unggah Hasil APK
         uses: actions/upload-artifact@v4

@@ -681,6 +681,12 @@ jobs:
                   public void Dispose() {{ }}
               }}
 
+              public sealed class InstalledFontCollection : IDisposable
+              {{
+                  public FontFamily[] Families {{ get {{ return FontFamily.Families; }} }}
+                  public void Dispose() {{ }}
+              }}
+
               public class Font : IDisposable
               {{
                   public FontFamily FontFamily {{ get; private set; }}
@@ -1661,6 +1667,7 @@ jobs:
               patched = re.sub(r'\bSystem\.Drawing\.Imaging\.(BitmapData|ImageLockMode|PixelFormat|ImageFormat|FrameDimension|ColorPalette|ImageAttributes)\b', r'OpenBveApi.GdiShim.\1', patched)
               patched = re.sub(r'\bSystem\.Drawing\.Drawing2D\.(SmoothingMode|InterpolationMode|PixelOffsetMode|CompositingMode|CompositingQuality|FillMode|DashStyle|LineCap|LineJoin|Matrix|MatrixOrder|GraphicsState|GraphicsPath|LinearGradientBrush|LinearGradientMode|HatchBrush|HatchStyle)\b', r'OpenBveApi.GdiShim.\1', patched)
               patched = re.sub(r'\bSystem\.Drawing\.Text\.TextRenderingHint\b', 'OpenBveApi.GdiShim.TextRenderingHint', patched)
+              patched = re.sub(r'\bSystem\.Drawing\.Text\.InstalledFontCollection\b', 'OpenBveApi.GdiShim.InstalledFontCollection', patched)
               patched = re.sub(r'\bSystem\.Drawing\.(Font|FontFamily|FontStyle|GraphicsUnit|StringFormat|StringFormatFlags|StringAlignment|StringTrimming|Bitmap|Image|Graphics|Brush|SolidBrush|Brushes|SystemBrushes|TextureBrush|Pen|Pens|SystemPens|RotateFlipType|Region)\b', r'OpenBveApi.GdiShim.\1', patched)
               patched = re.sub(r'(?<!GdiShim\.)\bPixelFormat\.(Format\w+|Undefined|DontCare|Canonical|Extended|Gdi|Alpha|PAlpha|Indexed|Max)\b', r'OpenBveApi.GdiShim.PixelFormat.\1', patched)
               patched = re.sub(r'(?<!GdiShim\.)\bImageFormat\.(Png|Bmp|Jpeg|Gif|Tiff|MemoryBmp)\b', r'OpenBveApi.GdiShim.ImageFormat.\1', patched)
@@ -1834,6 +1841,101 @@ jobs:
                   return sb.ToString();
               }
 
+              static string BuildOptionsDefaults(Type optsType)
+              {
+                  var sb = new StringBuilder();
+                  var seen = new HashSet<string>();
+
+                  void EmitAssignment(string memberName, Type memberType)
+                  {
+                      if (!seen.Add(memberName)) return;
+                      if (memberType == typeof(double))
+                      {
+                          if (memberName.Contains("HorizontalViewingAngle", StringComparison.OrdinalIgnoreCase))
+                              sb.AppendLine($"                {memberName} = 70.0 * System.Math.PI / 180.0;");
+                          else if (memberName.Contains("ViewingAngle", StringComparison.OrdinalIgnoreCase))
+                              sb.AppendLine($"                {memberName} = 45.0 * System.Math.PI / 180.0;");
+                          else if (memberName.Contains("ViewingDistance", StringComparison.OrdinalIgnoreCase))
+                              sb.AppendLine($"                {memberName} = 600.0;");
+                      }
+                      else if (memberType == typeof(int))
+                      {
+                          if (memberName.Contains("ViewingDistance", StringComparison.OrdinalIgnoreCase))
+                              sb.AppendLine($"                {memberName} = 600;");
+                          else if (memberName == "QuadTreeLeafSize")
+                              sb.AppendLine($"                {memberName} = 50;");
+                          else if (memberName == "ObjectOptimizationBasicThreshold")
+                              sb.AppendLine($"                {memberName} = 1000;");
+                          else if (memberName == "ObjectOptimizationFullThreshold")
+                              sb.AppendLine($"                {memberName} = 250;");
+                          else if (memberName == "WindowWidth")
+                              sb.AppendLine($"                {memberName} = 1280;");
+                          else if (memberName == "WindowHeight")
+                              sb.AppendLine($"                {memberName} = 720;");
+                      }
+                      else if (memberType == typeof(bool))
+                      {
+                          if (memberName == "UseNewRenderer" || memberName == "ForceForwardsCompatibleContext")
+                              sb.AppendLine($"                {memberName} = false;");
+                      }
+                      else if (memberType == typeof(string))
+                      {
+                          if (memberName.Contains("Font", StringComparison.OrdinalIgnoreCase))
+                              sb.AppendLine($"                {memberName} = \"SansSerif\";");
+                          else if (memberName.Contains("Language", StringComparison.OrdinalIgnoreCase))
+                              sb.AppendLine($"                {memberName} = \"en-US\";");
+                          else
+                              sb.AppendLine($"                {memberName} ??= \"\";");
+                      }
+                  }
+
+                  foreach (var f in optsType.GetFields(BindingFlags.Public | BindingFlags.Instance))
+                  {
+                      if (!f.IsInitOnly && !f.IsLiteral)
+                          EmitAssignment(f.Name, f.FieldType);
+                  }
+                  foreach (var p in optsType.GetProperties(BindingFlags.Public | BindingFlags.Instance))
+                  {
+                      if (p.CanWrite && p.GetIndexParameters().Length == 0)
+                          EmitAssignment(p.Name, p.PropertyType);
+                  }
+                  return sb.ToString();
+              }
+
+              static string BuildRendererFieldInits(Type renType)
+              {
+                  var sb = new StringBuilder();
+                  const BindingFlags flags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance;
+
+                  foreach (var f in renType.GetFields(flags))
+                  {
+                      if (f.IsInitOnly || f.IsLiteral || f.IsPrivate) continue;
+                      if (f.FieldType.Name == "OpenGlFonts" || f.FieldType.Name == "Lighting")
+                      {
+                          var ctor = f.FieldType.GetConstructors(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)
+                              .OrderBy(c => c.GetParameters().Length)
+                              .FirstOrDefault();
+                          if (ctor != null)
+                          {
+                              var args = new List<string>();
+                              foreach (var p in ctor.GetParameters())
+                              {
+                                  string tn = p.ParameterType.Name;
+                                  if (tn == "HostInterface") args.Add("h");
+                                  else if (tn == "BaseRenderer") args.Add("this");
+                                  else if (tn == "BaseOptions") args.Add("opts");
+                                  else if (tn == "FileSystem") args.Add("fs");
+                                  else if (p.ParameterType == typeof(string)) args.Add("\"SansSerif\"");
+                                  else if (p.ParameterType == typeof(bool)) args.Add("false");
+                                  else args.Add("default!");
+                              }
+                              sb.AppendLine($"                if (this.{f.Name} == null) this.{f.Name} = new {FormatType(f.FieldType)}({string.Join(", ", args)});");
+                          }
+                      }
+                  }
+                  return sb.ToString();
+              }
+
               static string BuildNativeTextureFactory(Type texType)
               {
                   var pfType = texType.Assembly.GetType("OpenBveApi.Textures.PixelFormat");
@@ -1978,7 +2080,9 @@ jobs:
 
                   string hostOverrides = GenerateOverrides(hostType, skipHost, true);
                   string optsOverrides = GenerateOverrides(optsType, new HashSet<string>());
+                  string optsDefaults = BuildOptionsDefaults(optsType);
                   string renOverrides = GenerateOverrides(renType, new HashSet<string>(), true);
+                  string renFieldInits = BuildRendererFieldInits(renType);
                   string renderBody = BuildRenderCall(renType);
                   string texNativeBody = BuildNativeTextureFactory(texType);
 
@@ -1988,6 +2092,7 @@ jobs:
                   string optBaseArgs = optCtor == null ? "" : string.Join(", ", optCtor.GetParameters().Select(_ => "default!"));
 
                   File.WriteAllText(Path.Combine(ws, "app", "AndroidOverrides.g.cs"), $@"#nullable enable
+          #pragma warning disable CS0612, CS0618
           namespace OpenBveAndroid
           {{
               public static partial class OpenBveEngineBridge
@@ -2006,12 +2111,20 @@ jobs:
 
                   private partial class AndroidOptions : global::OpenBveApi.BaseOptions
                   {{
-                      public AndroidOptions() : base({optBaseArgs}) {{ }}
+                      public AndroidOptions() : base({optBaseArgs})
+                      {{
+          {optsDefaults}
+                      }}
           {optsOverrides}
                   }}
 
                   private partial class AndroidRenderer
                   {{
+                      private void InitAndroidFields(global::OpenBveApi.Hosts.HostInterface h, global::OpenBveApi.BaseOptions opts, global::OpenBveApi.FileSystem.FileSystem fs)
+                      {{
+          {renFieldInits}
+                      }}
+
                       public void DoRender(double dt)
                       {{
           {renderBody}
@@ -2221,6 +2334,14 @@ jobs:
                       renderer = new AndroidRenderer(host, options, fs);
                       renderer.Screen.Width = 1280;
                       renderer.Screen.Height = 720;
+                      try
+                      {{
+                          renderer.Camera.VerticalViewingAngle = 45.0 * System.Math.PI / 180.0;
+                          renderer.Camera.HorizontalViewingAngle = 70.0 * System.Math.PI / 180.0;
+                          renderer.Camera.ForwardViewingDistance = viewDist;
+                          renderer.Camera.BackwardViewingDistance = viewDist;
+                      }}
+                      catch {{ }}
                       host.Renderer = renderer;
                       {pre_init}
                       CrashLogger.Log("Step 3b: Renderer initialized");
@@ -2286,6 +2407,7 @@ jobs:
                       renderer.UpdateViewingDistances(viewDist);
 
                       IsReady = true;
+                      Resize(1280, 720);
                   }}
 
                   private static void LoadPlugins(HostInterface h, FileSystem fs, BaseOptions opts)
@@ -2350,11 +2472,20 @@ jobs:
 
                   public static void Resize(int w, int h)
                   {{
-                      if (renderer == null) return;
-                      renderer.Screen.Width = 1280;
-                      renderer.Screen.Height = 720;
-                      GL.Viewport(0, 0, w, h);
-                      renderer.UpdateViewport((ViewportChangeMode)0);
+                      if (!IsReady || renderer == null || w <= 0 || h <= 0) return;
+                      try
+                      {{
+                          renderer.Screen.Width = 1280;
+                          renderer.Screen.Height = 720;
+                          if (renderer.Camera.VerticalViewingAngle <= 0.0 || renderer.Camera.VerticalViewingAngle >= System.Math.PI)
+                              renderer.Camera.VerticalViewingAngle = 45.0 * System.Math.PI / 180.0;
+                          GL.Viewport(0, 0, w, h);
+                          renderer.UpdateViewport((ViewportChangeMode)0);
+                      }}
+                      catch (Exception ex)
+                      {{
+                          CrashLogger.Log("Resize warning: " + ex.Message);
+                      }}
                   }}
 
                   public static void RenderFrame(double dt)
@@ -2387,7 +2518,10 @@ jobs:
 
                   private partial class AndroidRenderer : BaseRenderer
                   {{
-                      public AndroidRenderer(HostInterface h, BaseOptions opts, FileSystem fs) : base(h, opts, fs) {{ }}
+                      public AndroidRenderer(HostInterface h, BaseOptions opts, FileSystem fs) : base(h, opts, fs)
+                      {{
+                          InitAndroidFields(h, opts, fs);
+                      }}
                   }}
 
                   private partial class AndroidHost : HostInterface

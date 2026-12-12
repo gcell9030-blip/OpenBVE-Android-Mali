@@ -1699,6 +1699,52 @@ jobs:
                   print(f"Patched Android compatibility in: {cs_file}")
                   open(cs_file, 'w', encoding='utf-8').write(patched)
 
+          # Patch langsung LibRender2 (OpenGlString & BaseRenderer) agar tidak pernah NullReferenceException pada Fonts
+          fonts_cs_files = glob.glob('src-openbve/source/LibRender2/**/OpenGlFonts.cs', recursive=True)
+          fonts_ctor_args = "currentHost, this, \"SansSerif\""
+          if fonts_cs_files:
+              fsrc = open(fonts_cs_files[0], encoding='utf-8', errors='ignore').read()
+              m_fctor = re.search(r'public\s+OpenGlFonts\s*\(([^)]*)\)', fsrc)
+              if m_fctor:
+                  fargs = []
+                  for p in [x.strip() for x in m_fctor.group(1).split(',') if x.strip()]:
+                      ptype = p.split()[0]
+                      if 'HostInterface' in ptype: fargs.append('currentHost')
+                      elif 'BaseRenderer' in ptype: fargs.append('this')
+                      elif 'BaseOptions' in ptype: fargs.append('currentOptions')
+                      elif 'FileSystem' in ptype: fargs.append('fileSystem')
+                      elif ptype == 'string': fargs.append('"SansSerif"')
+                      elif ptype == 'bool': fargs.append('false')
+                      else: fargs.append('default!')
+                  fonts_ctor_args = ", ".join(fargs)
+                  print(f"[LibRender2 Patch] Detected OpenGlFonts ctor args: ({fonts_ctor_args})")
+
+          for ogl_str_cs in glob.glob('src-openbve/source/LibRender2/**/OpenGlString.cs', recursive=True):
+              ssrc = open(ogl_str_cs, encoding='utf-8', errors='ignore').read()
+              m_sctor = re.search(r'public\s+OpenGlString\s*\(\s*BaseRenderer\s+(\w+)\s*\)', ssrc)
+              if m_sctor:
+                  rparam = m_sctor.group(1)
+                  ssrc_new = re.sub(
+                      rf'\b{re.escape(rparam)}\.Fonts\.(\w+)',
+                      rf'({rparam}?.Fonts != null ? {rparam}.Fonts.\1 : null!)',
+                      ssrc
+                  )
+                  if ssrc_new != ssrc:
+                      open(ogl_str_cs, 'w', encoding='utf-8').write(ssrc_new)
+                      print(f"[LibRender2 Patch] Guarded OpenGlString ctor in {ogl_str_cs}")
+
+          for br_cs in glob.glob('src-openbve/source/LibRender2/**/BaseRenderer.cs', recursive=True):
+              bsrc = open(br_cs, encoding='utf-8', errors='ignore').read()
+              bsrc_new = re.sub(
+                  r'(public\s+(?:virtual\s+)?void\s+Initialize\s*\(\s*\)\s*\{)',
+                  rf'\1\n            if (this.Fonts == null) {{ try {{ this.Fonts = new LibRender2.Text.OpenGlFonts({fonts_ctor_args}); }} catch {{ }} }}',
+                  bsrc,
+                  count=1
+              )
+              if bsrc_new != bsrc:
+                  open(br_cs, 'w', encoding='utf-8').write(bsrc_new)
+                  print(f"[LibRender2 Patch] Injected Fonts init into BaseRenderer.Initialize() in {br_cs}")
+
           for csproj in glob.glob('src-openbve/source/Plugins/**/*.csproj', recursive=True):
               txt = open(csproj, encoding='utf-8').read()
               txt = txt.replace('<Move ', '<Copy ')
@@ -1732,6 +1778,10 @@ jobs:
           dotnet build src-openbve/source/OpenBveApi/OpenBveApi.csproj -c Release -p:CheckEolWorkloads=false
           dotnet build src-openbve/source/LibRender2/LibRender2.csproj -c Release -p:CheckEolWorkloads=false
           dotnet build src-openbve/source/RouteManager2/RouteManager2.csproj -c Release -p:CheckEolWorkloads=false
+          for proj in $(find src-openbve/source/Plugins -name "*.csproj" ! -name "*OggVorbis*"); do
+            echo "Building plugin: $proj"
+            dotnet build "$proj" -c Release -p:CheckEolWorkloads=false || true
+          done
 
           mkdir -p /tmp/gen_bridge
           cat << 'EOF' > /tmp/gen_bridge/GenBridge.csproj
@@ -1909,8 +1959,8 @@ jobs:
 
                   foreach (var f in renType.GetFields(flags))
                   {
-                      if (f.IsInitOnly || f.IsLiteral) continue;
-                      Console.WriteLine($"[BaseRenderer field] {f.FieldType.FullName} {f.Name} (private={f.IsPrivate})");
+                      if (f.IsLiteral) continue;
+                      Console.WriteLine($"[BaseRenderer field] {f.FieldType.FullName} {f.Name} (readonly={f.IsInitOnly}, private={f.IsPrivate})");
                       if (f.FieldType.Name == "OpenGlFonts" || f.FieldType.Name == "Lighting")
                       {
                           var ctor = f.FieldType.GetConstructors(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)
@@ -1932,12 +1982,14 @@ jobs:
                                   else args.Add("null");
                               }
                               string safeVar = new string(f.Name.Where(char.IsLetterOrDigit).ToArray());
-                              sb.AppendLine($"                var fld_{safeVar} = typeof({FormatType(renType)}).GetField(\"{f.Name}\", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);");
-                              sb.AppendLine($"                if (fld_{safeVar} != null && fld_{safeVar}.GetValue(this) == null)");
-                              sb.AppendLine($"                {{");
-                              sb.AppendLine($"                    var val_{safeVar} = System.Activator.CreateInstance(typeof({FormatType(f.FieldType)}), System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance, null, new object?[] {{ {string.Join(", ", args)} }}, null);");
-                              sb.AppendLine($"                    fld_{safeVar}.SetValue(this, val_{safeVar});");
-                              sb.AppendLine($"                }}");
+                              sb.AppendLine($"                try {{");
+                              sb.AppendLine($"                    var fld_{safeVar} = typeof({FormatType(renType)}).GetField(\"{f.Name}\", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);");
+                              sb.AppendLine($"                    if (fld_{safeVar} != null && fld_{safeVar}.GetValue(this) == null)");
+                              sb.AppendLine($"                    {{");
+                              sb.AppendLine($"                        var val_{safeVar} = System.Activator.CreateInstance(typeof({FormatType(f.FieldType)}), System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance, null, new object?[] {{ {string.Join(", ", args)} }}, null);");
+                              sb.AppendLine($"                        fld_{safeVar}.SetValue(this, val_{safeVar});");
+                              sb.AppendLine($"                    }}");
+                              sb.AppendLine($"                }} catch {{ }}");
                           }
                       }
                   }
@@ -2128,7 +2180,7 @@ jobs:
 
                   private partial class AndroidRenderer
                   {{
-                      private void InitAndroidFields(global::OpenBveApi.Hosts.HostInterface h, global::OpenBveApi.BaseOptions opts, global::OpenBveApi.FileSystem.FileSystem fs)
+                      public void InitAndroidFields(global::OpenBveApi.Hosts.HostInterface h, global::OpenBveApi.BaseOptions opts, global::OpenBveApi.FileSystem.FileSystem fs)
                       {{
           {renFieldInits}
                       }}
@@ -2340,6 +2392,8 @@ jobs:
                       {set_old_ren}
 
                       renderer = new AndroidRenderer(host, options, fs);
+                      host.Renderer = renderer;
+                      renderer.InitAndroidFields(host, options, fs);
                       renderer.Screen.Width = 1280;
                       renderer.Screen.Height = 720;
                       try
@@ -2350,7 +2404,6 @@ jobs:
                           renderer.Camera.BackwardViewingDistance = viewDist;
                       }}
                       catch {{ }}
-                      host.Renderer = renderer;
                       {pre_init}
                       CrashLogger.Log("Step 3b: Renderer initialized");
 
@@ -2503,7 +2556,14 @@ jobs:
                       GL.Enable(EnableCap.Texture2D);
                       GL.ClearColor(0.45f, 0.68f, 0.92f, 1.0f);
                       GL.Clear(ClearBufferMask.ColorBufferBit | ClearBufferMask.DepthBufferBit);
-                      renderer.DoRender(dt);
+                      try
+                      {{
+                          renderer.DoRender(dt);
+                      }}
+                      catch (Exception ex)
+                      {{
+                          CrashLogger.Log("RenderFrame warning: " + ex.Message);
+                      }}
                       GL.Flush();
                   }}
 
@@ -2528,7 +2588,6 @@ jobs:
                   {{
                       public AndroidRenderer(HostInterface h, BaseOptions opts, FileSystem fs) : base(h, opts, fs)
                       {{
-                          InitAndroidFields(h, opts, fs);
                       }}
                   }}
 

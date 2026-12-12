@@ -253,13 +253,13 @@ jobs:
           ws = os.environ['GITHUB_WORKSPACE']
           csproj = os.path.join(ws, 'app', 'OpenBveAndroid.csproj')
           txt = open(csproj, encoding='utf-8').read()
-          if 'sdl2-java.jar' not in txt:
-              txt = txt.replace('</Project>', '  <ItemGroup>\n    <AndroidLibrary Include="Libs/sdl2-java.jar" Bind="false" />\n  </ItemGroup>\n</Project>')
+          if '/tmp/sdl2-java.jar' not in txt:
+              txt = txt.replace('</Project>', '  <ItemGroup>\n    <AndroidLibrary Include="/tmp/sdl2-java.jar" Bind="false" />\n  </ItemGroup>\n</Project>')
               open(csproj, 'w', encoding='utf-8').write(txt)
           EOF
           ANDROID_JAR=$(ls "$ANDROID_HOME"/platforms/android-*/android.jar | sort -V | tail -n 1)
           "$JAVA_HOME/bin/javac" -source 1.8 -target 1.8 -bootclasspath "$ANDROID_JAR" -d /tmp/sdl-java-classes $(find /tmp/sdl-java-src -name "*.java")
-          "$JAVA_HOME/bin/jar" cf "$GITHUB_WORKSPACE/app/Libs/sdl2-java.jar" -C /tmp/sdl-java-classes .
+          "$JAVA_HOME/bin/jar" cf /tmp/sdl2-java.jar -C /tmp/sdl-java-classes .
 
           git clone --depth 1 --branch 1.23.1 https://github.com/kcat/openal-soft.git
           cmake -S openal-soft -B build-openal -G Ninja -DCMAKE_TOOLCHAIN_FILE="$TOOLCHAIN" -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-26 -DLIBTYPE=SHARED -DALSOFT_UTILS=OFF -DALSOFT_EXAMPLES=OFF -DALSOFT_TESTS=OFF -DCMAKE_CXX_SCAN_FOR_MODULES=OFF -DCMAKE_POLICY_VERSION_MINIMUM=3.5

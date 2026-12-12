@@ -1742,20 +1742,40 @@ jobs:
                       if not re.search(rf'\busing\s+{aname}\s*=', patched)
                   ]
                   if needed_aliases:
-                      patched = re.sub(r'(\busing\s+System\.Drawing\.?\s*;)', r'\1\n' + '\n'.join(needed_aliases), patched, count=1)
+                      patched = re.sub(r'(\busing\s+System\.Drawing\s*;)', r'\1\n' + '\n'.join(needed_aliases), patched, count=1)
 
               if bname == 'FileSystem.cs':
                   patched = patched.replace('SpecialFolder.CommonApplicationData', 'SpecialFolder.Personal')
               if patched != orig:
                   open(cs_file, 'w', encoding='utf-8').write(patched)
 
+          def convert_glsl_to_120(src, is_frag):
+              s = re.sub(r'^\s*#version\s+\d+(?:\s+core)?\s*$', '#version 120', src, flags=re.MULTILINE)
+              if '#version 120' not in s:
+                  s = '#version 120\n' + s
+              s = re.sub(r'^\s*precision\s+(?:lowp|mediump|highp)\s+\w+\s*;\s*\n?', '', s, flags=re.MULTILINE)
+              s = re.sub(r'\blayout\s*\([^)]*\)\s*', '', s)
+              if is_frag:
+                  s = re.sub(r'^(\s*)(?:flat\s+|smooth\s+|noperspective\s+)?in\s+', r'\1varying ', s, flags=re.MULTILINE)
+                  m_out = re.search(r'^\s*out\s+vec4\s+(\w+)\s*;', s, flags=re.MULTILINE)
+                  if m_out:
+                      out_var = m_out.group(1)
+                      s = re.sub(r'^\s*out\s+vec4\s+' + re.escape(out_var) + r'\s*;\s*\n?', '', s, flags=re.MULTILINE)
+                      s = re.sub(rf'\b{re.escape(out_var)}\b', 'gl_FragColor', s)
+              else:
+                  s = re.sub(r'^(\s*)in\s+', r'\1attribute ', s, flags=re.MULTILINE)
+                  s = re.sub(r'^(\s*)(?:flat\s+|smooth\s+|noperspective\s+)?out\s+', r'\1varying ', s, flags=re.MULTILINE)
+              s = re.sub(r'\btexture\s*\(', 'texture2D(', s)
+              return s
+
           for sh_file in glob.glob('app/Assets/Data/Shaders/**/*', recursive=True) + glob.glob('src-openbve/**/Shaders/**/*', recursive=True):
               if os.path.isfile(sh_file):
                   stxt = open(sh_file, encoding='utf-8', errors='ignore').read()
-                  stxt_new = re.sub(r'^\s*#version\s+\d+(?:\s+core)?\s*$', '#version 120', stxt, flags=re.MULTILINE)
+                  is_frag = sh_file.lower().endswith(('.frag', '.fs'))
+                  stxt_new = convert_glsl_to_120(stxt, is_frag)
                   if stxt_new != stxt:
                       open(sh_file, 'w', encoding='utf-8').write(stxt_new)
-                      print(f"Normalized GLSL version to 120 in: {sh_file}")
+                      print(f"Converted GLSL to 1.20 ({'frag' if is_frag else 'vert'}): {sh_file}")
 
           def find_matching_delim(s, open_idx, open_ch, close_ch):
               depth = 0
@@ -1918,10 +1938,12 @@ jobs:
                   open(br_cs, 'w', encoding='utf-8').write(bsrc_new)
                   print(f"Patched Fonts initialization & null-safe DefaultShader into: {br_cs}")
 
-          for csproj in glob.glob('src-openbve/source/Plugins/**/*.csproj', recursive=True):
+          for csproj in glob.glob('src-openbve/source/**/*.csproj', recursive=True):
               txt = open(csproj, encoding='utf-8').read()
               txt = txt.replace('<Move ', '<Copy ')
               txt = re.sub(r'<PostBuildEvent>.*?</PostBuildEvent>', '', txt, flags=re.DOTALL)
+              txt = re.sub(r'<DebugType>[^<]+</DebugType>', '<DebugType>embedded</DebugType>', txt)
+              txt = re.sub(r'<DebugSymbols>false</DebugSymbols>', '<DebugSymbols>true</DebugSymbols>', txt, flags=re.IGNORECASE)
               open(csproj, 'w', encoding='utf-8').write(txt)
           os.makedirs('/tmp/nuget-cache', exist_ok=True)
           pkgs = set()
@@ -1948,12 +1970,12 @@ jobs:
 
       - name: Buat OpenBveEngineBridge via Reflection & Cek API
         run: |
-          dotnet build src-openbve/source/OpenBveApi/OpenBveApi.csproj -c Release -p:DebugType=embedded -p:CheckEolWorkloads=false
-          dotnet build src-openbve/source/LibRender2/LibRender2.csproj -c Release -p:DebugType=embedded -p:CheckEolWorkloads=false
-          dotnet build src-openbve/source/RouteManager2/RouteManager2.csproj -c Release -p:DebugType=embedded -p:CheckEolWorkloads=false
+          dotnet build src-openbve/source/OpenBveApi/OpenBveApi.csproj -c Release -p:CheckEolWorkloads=false
+          dotnet build src-openbve/source/LibRender2/LibRender2.csproj -c Release -p:CheckEolWorkloads=false
+          dotnet build src-openbve/source/RouteManager2/RouteManager2.csproj -c Release -p:CheckEolWorkloads=false
           for proj in $(find src-openbve/source/Plugins -name "*.csproj" ! -name "*OggVorbis*"); do
             echo "Building plugin: $proj"
-            dotnet build "$proj" -c Release -p:DebugType=embedded -p:CheckEolWorkloads=false || true
+            dotnet build "$proj" -c Release -p:CheckEolWorkloads=false || true
           done
 
           mkdir -p /tmp/gen_bridge
@@ -2064,6 +2086,141 @@ jobs:
                       sb.AppendLine($"            {access} override {propType} {prop.Name} {{ {acc}}}");
                   }
 
+                  return sb.ToString();
+              }
+
+              static string BuildHostObjectFactoryOverrides(Type hostType, Assembly routeAsm, HashSet<string> skipSignatures)
+              {
+                  var sb = new StringBuilder();
+                  const BindingFlags flags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance;
+
+                  var staticObjType = routeAsm.GetTypes().FirstOrDefault(t => t.Name == "StaticObject");
+                  var dynamicObjType = routeAsm.GetTypes().FirstOrDefault(t => t.Name == "DynamicObject");
+
+                  foreach (var m in hostType.GetMethods(flags))
+                  {
+                      if ((!m.IsVirtual && !m.IsAbstract) || m.IsFinal || m.IsSpecialName) continue;
+                      var ps = m.GetParameters();
+                      string sigKey = $"{m.Name}({string.Join(",", ps.Select(p => p.ParameterType.Name))})";
+                      Console.WriteLine($"[HostInterface virtual] {m.ReturnType.Name} {sigKey}");
+
+                      if (m.Name != "CreateStaticObject" && m.Name != "CreateDynamicObject")
+                          continue;
+
+                      skipSignatures.Add(sigKey);
+                      string access = m.IsPublic ? "public" : "protected";
+                      string retType = FormatType(m.ReturnType);
+                      string paramDecl = string.Join(", ", ps.Select(p =>
+                      {
+                          string mod = p.ParameterType.IsByRef ? (p.IsOut ? "out " : "ref ") : "";
+                          Type pt = p.ParameterType.IsByRef ? p.ParameterType.GetElementType()! : p.ParameterType;
+                          return $"{mod}{FormatType(pt)} @{p.Name}";
+                      }));
+
+                      Type? targetConcrete = m.Name == "CreateStaticObject" ? staticObjType : dynamicObjType;
+                      sb.AppendLine($"            {access} override {retType} {m.Name}({paramDecl})");
+                      sb.AppendLine("            {");
+                      foreach (var p in ps)
+                      {
+                          if (p.ParameterType.IsByRef && p.IsOut)
+                              sb.AppendLine($"                @{p.Name} = default!;");
+                      }
+
+                      if (targetConcrete != null)
+                      {
+                          string concreteName = FormatType(targetConcrete);
+                          var ctors = targetConcrete.GetConstructors(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)
+                              .OrderByDescending(c => c.GetParameters().Length)
+                              .ToList();
+
+                          ConstructorInfo? matchedCtor = null;
+                          var matchedArgs = new List<string>();
+                          foreach (var c in ctors)
+                          {
+                              var cParams = c.GetParameters();
+                              var tempArgs = new List<string>();
+                              var usedHostParams = new HashSet<int>();
+                              bool possible = true;
+                              foreach (var cp in cParams)
+                              {
+                                  if (cp.ParameterType.Name == "HostInterface")
+                                  {
+                                      tempArgs.Add("this");
+                                      continue;
+                                  }
+                                  int idx = -1;
+                                  for (int i = 0; i < ps.Length; i++)
+                                  {
+                                      if (usedHostParams.Contains(i)) continue;
+                                      Type hpt = ps[i].ParameterType.IsByRef ? ps[i].ParameterType.GetElementType()! : ps[i].ParameterType;
+                                      if (cp.ParameterType.IsAssignableFrom(hpt))
+                                      {
+                                          idx = i;
+                                          break;
+                                      }
+                                  }
+                                  if (idx >= 0)
+                                  {
+                                      usedHostParams.Add(idx);
+                                      tempArgs.Add("@" + ps[idx].Name);
+                                  }
+                                  else if (cp.HasDefaultValue || cp.ParameterType.IsValueType)
+                                  {
+                                      tempArgs.Add($"default({FormatType(cp.ParameterType)})");
+                                  }
+                                  else
+                                  {
+                                      possible = false;
+                                      break;
+                                  }
+                              }
+                              if (possible)
+                              {
+                                  matchedCtor = c;
+                                  matchedArgs = tempArgs;
+                                  break;
+                              }
+                          }
+
+                          if (matchedCtor != null)
+                          {
+                              Console.WriteLine($"  -> Matched {targetConcrete.Name} ctor({string.Join(", ", matchedCtor.GetParameters().Select(p => p.ParameterType.Name))})");
+                              sb.AppendLine($"                var obj = new {concreteName}({string.Join(", ", matchedArgs)});");
+                          }
+                          else
+                          {
+                              sb.AppendLine($"                var obj = ({concreteName})System.Runtime.Serialization.FormatterServices.GetUninitializedObject(typeof({concreteName}));");
+                          }
+
+                          var assignedMembers = new HashSet<string>();
+                          foreach (var p in ps)
+                          {
+                              Type hpt = p.ParameterType.IsByRef ? p.ParameterType.GetElementType()! : p.ParameterType;
+                              if (p.Name == null) continue;
+                              var fMatch = targetConcrete.GetFields(BindingFlags.Public | BindingFlags.Instance)
+                                  .FirstOrDefault(f => !f.IsInitOnly && !f.IsLiteral && string.Equals(f.Name, p.Name, StringComparison.OrdinalIgnoreCase) && f.FieldType.IsAssignableFrom(hpt));
+                              if (fMatch != null && assignedMembers.Add(fMatch.Name))
+                              {
+                                  sb.AppendLine($"                obj.{fMatch.Name} = @{p.Name};");
+                                  continue;
+                              }
+                              var pMatch = targetConcrete.GetProperties(BindingFlags.Public | BindingFlags.Instance)
+                                  .FirstOrDefault(pr => pr.CanWrite && string.Equals(pr.Name, p.Name, StringComparison.OrdinalIgnoreCase) && pr.PropertyType.IsAssignableFrom(hpt));
+                              if (pMatch != null && assignedMembers.Add(pMatch.Name))
+                              {
+                                  sb.AppendLine($"                obj.{pMatch.Name} = @{p.Name};");
+                              }
+                          }
+
+                          if (m.ReturnType != typeof(void))
+                              sb.AppendLine("                return obj;");
+                      }
+                      else if (m.ReturnType != typeof(void))
+                      {
+                          sb.AppendLine("                return default!;");
+                      }
+                      sb.AppendLine("            }");
+                  }
                   return sb.ToString();
               }
 
@@ -2268,20 +2425,39 @@ jobs:
 
               static bool CanConstructType(Type t)
               {
-                  if (t.IsAbstract || t.IsInterface || t.IsArray || t.IsValueType || t == typeof(string) || typeof(Delegate).IsAssignableFrom(t))
+                  if (t.IsInterface || t.IsValueType || t == typeof(string) || typeof(Delegate).IsAssignableFrom(t))
+                      return false;
+                  if (t.Name.Contains("Shader", StringComparison.OrdinalIgnoreCase))
+                      return false;
+                  if (t.Name is "Texture" or "BaseRenderer" or "HostInterface" or "BaseOptions" or "FileSystem" or "CurrentRoute" or "UnifiedObject" or "Sound" or "StaticObject" or "DynamicObject")
                       return false;
                   string ns = t.Namespace ?? "";
-                  if (!ns.StartsWith("OpenBve") && !ns.StartsWith("LibRender2") && !ns.StartsWith("RouteManager2") && !ns.StartsWith("System.Collections"))
-                      return false;
-                  if (t.Name is "Texture" or "Shader" or "BaseRenderer" or "HostInterface" or "BaseOptions" or "FileSystem" or "CurrentRoute" or "UnifiedObject" or "Sound")
+                  if (!t.IsArray && !ns.StartsWith("OpenBve") && !ns.StartsWith("LibRender2") && !ns.StartsWith("RouteManager2") && !ns.StartsWith("System.Collections"))
                       return false;
                   return true;
               }
 
-              static string BuildMemberCreatorCode(Type targetType, string renExpr, string routeExpr)
+              static string BuildMemberCreatorCode(Type targetType, Type[] allEngineTypes, string renExpr, string routeExpr)
               {
                   if (!CanConstructType(targetType)) return "";
-                  var ctors = targetType.GetConstructors(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)
+
+                  if (targetType.IsArray)
+                  {
+                      var elemType = targetType.GetElementType()!;
+                      return $"System.Array.CreateInstance(typeof({FormatType(elemType)}), 0)";
+                  }
+
+                  Type concreteType = targetType;
+                  if (targetType.IsAbstract)
+                  {
+                      concreteType = allEngineTypes
+                          .Where(t => !t.IsAbstract && !t.IsInterface && targetType.IsAssignableFrom(t))
+                          .OrderBy(t => t.GetConstructors(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance).Select(c => c.GetParameters().Length).DefaultIfEmpty(99).Min())
+                          .FirstOrDefault()!;
+                      if (concreteType == null) return "";
+                  }
+
+                  var ctors = concreteType.GetConstructors(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)
                       .OrderBy(c => c.GetParameters().Length)
                       .ToList();
                   if (ctors.Count == 0) return "";
@@ -2318,10 +2494,10 @@ jobs:
                       else if (p.ParameterType.IsValueType) args.Add($"System.Activator.CreateInstance(typeof({FormatType(p.ParameterType)}))");
                       else args.Add("null");
                   }
-                  return $"System.Activator.CreateInstance(typeof({FormatType(targetType)}), System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance, null, new object?[] {{ {string.Join(", ", args)} }}, null)";
+                  return $"System.Activator.CreateInstance(typeof({FormatType(concreteType)}), System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance, null, new object?[] {{ {string.Join(", ", args)} }}, null)";
               }
 
-              static string BuildAllNullMembersInit(Type targetType, string instanceExpr, string renExpr, string routeExpr)
+              static string BuildAllNullMembersInit(Type targetType, Type[] allEngineTypes, string instanceExpr, string renExpr, string routeExpr)
               {
                   var sb = new StringBuilder();
                   const BindingFlags flags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance;
@@ -2333,7 +2509,7 @@ jobs:
                       {
                           if (f.IsLiteral || f.IsInitOnly || f.Name.StartsWith("<")) continue;
                           if (!seenFields.Add(f.Name)) continue;
-                          string createExpr = BuildMemberCreatorCode(f.FieldType, renExpr, routeExpr);
+                          string createExpr = BuildMemberCreatorCode(f.FieldType, allEngineTypes, renExpr, routeExpr);
                           if (!string.IsNullOrEmpty(createExpr))
                           {
                               Console.WriteLine($"[{targetType.Name} auto-init field] {f.FieldType.Name} {f.Name}");
@@ -2349,7 +2525,7 @@ jobs:
                       foreach (var p in cur.GetProperties(flags | BindingFlags.DeclaredOnly))
                       {
                           if (!p.CanWrite || p.GetIndexParameters().Length > 0) continue;
-                          string createExpr = BuildMemberCreatorCode(p.PropertyType, renExpr, routeExpr);
+                          string createExpr = BuildMemberCreatorCode(p.PropertyType, allEngineTypes, renExpr, routeExpr);
                           if (!string.IsNullOrEmpty(createExpr))
                           {
                               Console.WriteLine($"[{targetType.Name} auto-init prop] {p.PropertyType.Name} {p.Name}");
@@ -2397,7 +2573,7 @@ jobs:
                   return (string.Join("\n", preCalls), string.Join("\n", postCalls));
               }
 
-              static string BuildCurrentRouteFactory(Type routeType, Type renType)
+              static string BuildCurrentRouteFactory(Type routeType, Type renType, Type[] allEngineTypes)
               {
                   var ctors = routeType.GetConstructors(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)
                       .OrderBy(c => c.GetParameters().Length)
@@ -2422,7 +2598,7 @@ jobs:
                       else args.Add("null!");
                   }
 
-                  string memberInits = BuildAllNullMembersInit(routeType, "cr", "ren", "cr");
+                  string memberInits = BuildAllNullMembersInit(routeType, allEngineTypes, "cr", "ren", "cr");
 
                   var attachRouteToRen = new StringBuilder();
                   const BindingFlags flags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance;
@@ -2596,6 +2772,7 @@ jobs:
                   var apiAsm = Assembly.LoadFrom(Path.Combine(binDir, "OpenBveApi.dll"));
                   var renAsm = Assembly.LoadFrom(Path.Combine(binDir, "LibRender2.dll"));
                   var routeAsm = Assembly.LoadFrom(Path.Combine(binDir, "RouteManager2.dll"));
+                  var allEngineTypes = apiAsm.GetTypes().Concat(renAsm.GetTypes()).Concat(routeAsm.GetTypes()).ToArray();
 
                   var hostType = apiAsm.GetTypes().First(t => t.Name == "HostInterface");
                   var optsType = apiAsm.GetTypes().First(t => t.Name == "BaseOptions");
@@ -2612,14 +2789,15 @@ jobs:
                   };
 
                   string hostMsgOverrides = BuildHostMessageOverrides(hostType, skipHost);
+                  string hostObjOverrides = BuildHostObjectFactoryOverrides(hostType, routeAsm, skipHost);
                   string hostOverrides = GenerateOverrides(hostType, skipHost, true);
                   string regTexOverrides = BuildRegisterTextureOverrides(hostType);
                   string optsOverrides = GenerateOverrides(optsType, new HashSet<string>());
                   string optsDefaults = BuildOptionsDefaults(optsType);
                   string renOverrides = GenerateOverrides(renType, new HashSet<string>(), true);
-                  string renFieldInits = BuildAllNullMembersInit(renType, "this", "this", "null!");
+                  string renFieldInits = BuildAllNullMembersInit(renType, allEngineTypes, "this", "this", "null!");
                   var (renPreInit, renPostInit) = BuildRendererInitCalls(renType, routeType);
-                  string routeFactory = BuildCurrentRouteFactory(routeType, renType);
+                  string routeFactory = BuildCurrentRouteFactory(routeType, renType, allEngineTypes);
                   string renderBody = BuildRenderCall(renType);
                   string texCreatorBody = BuildTextureCreatorHelper(texType, apiAsm);
 
@@ -2718,6 +2896,7 @@ jobs:
                   private partial class AndroidHost
                   {{
           {hostMsgOverrides}
+          {hostObjOverrides}
           {regTexOverrides}
           {hostOverrides}
                   }}

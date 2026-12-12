@@ -97,8 +97,14 @@ jobs:
                   mc = re.sub(r'(class\s+MainActivity[^{]*\{)', r'\1\n' + hook, mc, count=1)
               mc = re.sub(r'(StartActivity\s*\([^)]*\);)', r'OpenBveAndroid.CrashLogger.Log("Launching SimulationActivity");\n            \1', mc)
               open(ma, 'w', encoding='utf-8').write(mc)
+
+          csproj = 'app/OpenBveAndroid.csproj'
+          txt = open(csproj, encoding='utf-8').read()
+          txt = re.sub(r'.*Sound\.OggVorbis.*\n?', '', txt)
+          if 'System.Drawing.Common' not in txt:
+              txt = txt.replace('</Project>', '  <ItemGroup>\n    <PackageReference Include="System.Drawing.Common" Version="8.0.10" />\n  </ItemGroup>\n</Project>')
+          open(csproj, 'w', encoding='utf-8').write(txt)
           EOF
-          sed -i '/Sound\.OggVorbis/d' app/OpenBveAndroid.csproj
 
       - name: Siapkan .NET 8 SDK
         uses: actions/setup-dotnet@v4
@@ -166,6 +172,7 @@ jobs:
         run: |
           dotnet build src-openbve/source/OpenBveApi/OpenBveApi.csproj -c Release -p:CheckEolWorkloads=false
           dotnet build src-openbve/source/LibRender2/LibRender2.csproj -c Release -p:CheckEolWorkloads=false
+          dotnet build src-openbve/source/RouteManager2/RouteManager2.csproj -c Release -p:CheckEolWorkloads=false
 
           mkdir -p /tmp/gen_bridge
           cat << 'EOF' > /tmp/gen_bridge/GenBridge.csproj
@@ -209,7 +216,7 @@ jobs:
                   return "global::" + t.FullName!.Replace('+', '.');
               }
 
-              static string GenerateOverrides(Type baseType, HashSet<string> skipSignatures)
+              static string GenerateOverrides(Type baseType, HashSet<string> skipSignatures, bool logMethods = false)
               {
                   var sb = new StringBuilder();
                   const BindingFlags flags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance;
@@ -219,6 +226,8 @@ jobs:
                       if (!m.IsAbstract || m.IsSpecialName) continue;
                       var ps = m.GetParameters();
                       string sigKey = $"{m.Name}({string.Join(",", ps.Select(p => p.ParameterType.Name))})";
+                      if (logMethods)
+                          Console.WriteLine($"[{baseType.Name}] abstract {m.ReturnType.Name} {sigKey}");
                       if (skipSignatures.Contains(sigKey)) continue;
 
                       string access = m.IsPublic ? "public" : "protected";
@@ -270,6 +279,50 @@ jobs:
                   return sb.ToString();
               }
 
+              static string BuildNativeTextureFactory(Type texType)
+              {
+                  foreach (var c in texType.GetConstructors(BindingFlags.Public | BindingFlags.Instance))
+                  {
+                      var ps = c.GetParameters();
+                      Console.WriteLine($"Texture ctor: ({string.Join(", ", ps.Select(p => p.ParameterType.Name + " " + p.Name))})");
+                  }
+
+                  var bestCtor = texType.GetConstructors(BindingFlags.Public | BindingFlags.Instance)
+                      .FirstOrDefault(c =>
+                      {
+                          var ps = c.GetParameters();
+                          return ps.Length >= 4 &&
+                                 ps[0].ParameterType == typeof(int) &&
+                                 ps[1].ParameterType == typeof(int) &&
+                                 ps[2].ParameterType == typeof(int) &&
+                                 ps[3].ParameterType == typeof(byte[]);
+                      });
+
+                  if (bestCtor == null)
+                      return "return null;";
+
+                  var args = new List<string> { "w", "h", "32", "rgba" };
+                  foreach (var p in bestCtor.GetParameters().Skip(4))
+                      args.Add("default!");
+
+                  return $@"using var bmp = global::Android.Graphics.BitmapFactory.DecodeFile(path);
+                      if (bmp == null) return null;
+                      int w = bmp.Width;
+                      int h = bmp.Height;
+                      int[] pixels = new int[w * h];
+                      bmp.GetPixels(pixels, 0, w, 0, 0, w, h);
+                      byte[] rgba = new byte[w * h * 4];
+                      for (int i = 0; i < pixels.Length; i++)
+                      {{
+                          int c = pixels[i];
+                          rgba[i * 4 + 0] = (byte)((c >> 16) & 0xFF);
+                          rgba[i * 4 + 1] = (byte)((c >> 8) & 0xFF);
+                          rgba[i * 4 + 2] = (byte)(c & 0xFF);
+                          rgba[i * 4 + 3] = (byte)((c >> 24) & 0xFF);
+                      }}
+                      return new global::OpenBveApi.Textures.Texture({string.Join(", ", args)});";
+              }
+
               static string BuildRenderCall(Type renType)
               {
                   const BindingFlags flags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance;
@@ -279,10 +332,25 @@ jobs:
                   if (visProp != null)
                   {
                       var visMethods = visProp.PropertyType.GetMethods(BindingFlags.Public | BindingFlags.Instance)
-                          .Where(m => !m.IsSpecialName && (m.Name.StartsWith("Render") || m.Name.StartsWith("Draw")))
+                          .Where(m => !m.IsSpecialName)
                           .ToList();
 
+                      foreach (var vm in visMethods.Where(m => m.DeclaringType == visProp.PropertyType))
+                          Console.WriteLine($"VisibleObjects method: {vm.Name}({string.Join(", ", vm.GetParameters().Select(p => p.ParameterType.Name))})");
+
+                      var updateVis = visMethods.FirstOrDefault(m =>
+                          m.Name == "UpdateVisibility" &&
+                          m.GetParameters().All(p => !p.ParameterType.IsByRef && (p.ParameterType == typeof(double) || p.ParameterType == typeof(bool) || p.HasDefaultValue)));
+                      if (updateVis != null)
+                      {
+                          var uArgs = updateVis.GetParameters().Select(p =>
+                              p.ParameterType == typeof(double) ? "dt" :
+                              p.ParameterType == typeof(bool) ? "true" : "default!");
+                          calls.Add($"                VisibleObjects.{updateVis.Name}({string.Join(", ", uArgs)});");
+                      }
+
                       var validVis = visMethods
+                          .Where(m => m.Name.StartsWith("Render") || m.Name.StartsWith("Draw"))
                           .Where(m => m.GetParameters().All(p => !p.ParameterType.IsByRef && (p.ParameterType == typeof(double) || p.ParameterType == typeof(float) || p.ParameterType == typeof(bool) || p.HasDefaultValue)))
                           .OrderBy(m => m.Name.Contains("Alpha") ? 1 : 0)
                           .ToList();
@@ -342,6 +410,7 @@ jobs:
 
                   var hostType = apiAsm.GetTypes().First(t => t.Name == "HostInterface");
                   var optsType = apiAsm.GetTypes().First(t => t.Name == "BaseOptions");
+                  var texType = apiAsm.GetTypes().First(t => t.FullName == "OpenBveApi.Textures.Texture");
                   var renType = renAsm.GetTypes().First(t => t.Name == "BaseRenderer");
 
                   var skipHost = new HashSet<string>
@@ -352,10 +421,11 @@ jobs:
                       "LoadSound(String,Sound&)"
                   };
 
-                  string hostOverrides = GenerateOverrides(hostType, skipHost);
+                  string hostOverrides = GenerateOverrides(hostType, skipHost, true);
                   string optsOverrides = GenerateOverrides(optsType, new HashSet<string>());
-                  string renOverrides = GenerateOverrides(renType, new HashSet<string>());
+                  string renOverrides = GenerateOverrides(renType, new HashSet<string>(), true);
                   string renderBody = BuildRenderCall(renType);
+                  string texNativeBody = BuildNativeTextureFactory(texType);
 
                   var optCtor = optsType.GetConstructors(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)
                       .OrderBy(c => c.GetParameters().Length)
@@ -367,6 +437,18 @@ jobs:
           {{
               public static partial class OpenBveEngineBridge
               {{
+                  private static global::OpenBveApi.Textures.Texture? DecodeTextureNative(string path)
+                  {{
+                      try
+                      {{
+                          {texNativeBody}
+                      }}
+                      catch
+                      {{
+                          return null;
+                      }}
+                  }}
+
                   private partial class AndroidOptions : global::OpenBveApi.BaseOptions
                   {{
                       public AndroidOptions() : base({optBaseArgs}) {{ }}
@@ -426,6 +508,7 @@ jobs:
 
           opts_src = find_class_src('BaseOptions', 'OpenBveApi')
           set_view_dist = "options.ViewingDistance = viewDist;" if "ViewingDistance" in opts_src else ""
+          set_old_ren = "options.UseNewRenderer = false;" if "UseNewRenderer" in opts_src else ""
 
           cr_src = find_class_src('CurrentRoute', 'RouteManager2')
           cr_init = "currentRoute = new CurrentRoute(host, renderer);" if re.search(r'public\s+CurrentRoute\s*\(\s*HostInterface\s+\w+\s*,\s*BaseRenderer', cr_src) else "currentRoute = new CurrentRoute(renderer);"
@@ -565,6 +648,7 @@ jobs:
 
                       options = new AndroidOptions();
                       {set_view_dist}
+                      {set_old_ren}
 
                       renderer = new AndroidRenderer(host, options, fs);
                       host.Renderer = renderer;
@@ -578,7 +662,7 @@ jobs:
                       object routeObj = currentRoute;
                       var rPlugin = routePlugins.FirstOrDefault(p => p.CanLoadRoute(routePath));
                       if (rPlugin == null)
-                          throw new Exception("Plugin rute tidak ditemukan untuk: " + System.IO.Path.GetFileName(routePath));
+                          throw new Exception("Plugin rute tidak ditemukan (" + routePlugins.Count + " aktif) untuk: " + System.IO.Path.GetFileName(routePath));
 
                       string railwayDir = "";
                       var dirInfo = new DirectoryInfo(System.IO.Path.GetDirectoryName(routePath)!);
@@ -605,10 +689,27 @@ jobs:
                           throw new Exception("Gagal mem-parsing file rute: " + System.IO.Path.GetFileName(routePath));
 
                       {post_init}
-                      renderer.Camera.AbsolutePosition = new OpenBveApi.Math.Vector3(0, 2.8, 0);
-                      renderer.Camera.AbsoluteDirection = new OpenBveApi.Math.Vector3(0, 0, 1);
-                      renderer.Camera.AbsoluteUp = new OpenBveApi.Math.Vector3(0, 1, 0);
-                      renderer.Camera.AbsoluteSide = new OpenBveApi.Math.Vector3(1, 0, 0);
+                      var startPos = new OpenBveApi.Math.Vector3(0, 2.8, 0);
+                      var startDir = new OpenBveApi.Math.Vector3(0, 0, 1);
+                      var startUp = new OpenBveApi.Math.Vector3(0, 1, 0);
+                      var startSide = new OpenBveApi.Math.Vector3(1, 0, 0);
+                      try
+                      {{
+                          if (currentRoute.Tracks != null && currentRoute.Tracks.ContainsKey(0) && currentRoute.Tracks[0].Elements.Length > 0)
+                          {{
+                              var el = currentRoute.Tracks[0].Elements[0];
+                              startUp = el.WorldUp;
+                              startDir = el.WorldDirection;
+                              startSide = el.WorldSide;
+                              startPos = el.WorldPosition + startUp * 2.8;
+                          }}
+                      }}
+                      catch {{ }}
+
+                      renderer.Camera.AbsolutePosition = startPos;
+                      renderer.Camera.AbsoluteDirection = startDir;
+                      renderer.Camera.AbsoluteUp = startUp;
+                      renderer.Camera.AbsoluteSide = startSide;
                       renderer.UpdateViewingDistances(viewDist);
 
                       IsReady = true;
@@ -671,6 +772,7 @@ jobs:
                               CrashLogger.Log($"Plugin {{asmName}} warning: {{ex.Message}}");
                           }}
                       }}
+                      CrashLogger.Log($"Plugins loaded -> Tex:{{texPlugins.Count}} Obj:{{objPlugins.Count}} Snd:{{sndPlugins.Count}} Route:{{routePlugins.Count}}");
                   }}
 
                   public static void Resize(int w, int h)
@@ -684,6 +786,8 @@ jobs:
                   public static void RenderFrame(double dt)
                   {{
                       if (!IsReady || renderer == null) return;
+                      GL.Enable(EnableCap.DepthTest);
+                      GL.Enable(EnableCap.Texture2D);
                       GL.ClearColor(0.45f, 0.68f, 0.92f, 1.0f);
                       GL.Clear(ClearBufferMask.ColorBufferBit | ClearBufferMask.DepthBufferBit);
                       renderer.DoRender(dt);
@@ -735,6 +839,15 @@ jobs:
                       public override bool LoadTexture(string Path, TextureParameters Parameters, out OpenBveApi.Textures.Texture Texture)
                       {{
                           Texture = null!;
+                          if (!string.IsNullOrEmpty(Path) && File.Exists(Path))
+                          {{
+                              var nativeTex = DecodeTextureNative(Path);
+                              if (nativeTex != null)
+                              {{
+                                  Texture = Parameters != null ? nativeTex.ApplyParameters(Parameters) : nativeTex;
+                                  return true;
+                              }}
+                          }}
                           foreach (var p in textures)
                           {{
                               if (p.CanLoadTexture(Path) && p.LoadTexture(Path, out Texture))

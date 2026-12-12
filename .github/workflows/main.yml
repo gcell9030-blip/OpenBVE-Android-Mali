@@ -172,7 +172,6 @@ jobs:
               return matches[0]
 
           opentk_dlls = glob.glob('src-openbve/packages/**/OpenTK*.dll', recursive=True)
-          print("Found OpenTK DLLs:", opentk_dlls)
           csproj_path = 'app/OpenBveAndroid.csproj'
           csproj_txt = open(csproj_path, encoding='utf-8').read()
           refs = []
@@ -189,6 +188,7 @@ jobs:
           fs_file = find_file('src-openbve/source/**/FileSystem.cs')
           renderer_file = find_file('src-openbve/source/LibRender2/**/BaseRenderer.cs')
           curr_route_file = find_file('src-openbve/source/RouteManager2/**/CurrentRoute.cs')
+          options_file = find_file('src-openbve/source/**/BaseOptions.cs')
 
           host_src = open(host_file, encoding='utf-8').read()
           host_ns = re.search(r'namespace\s+([\w.]+)', host_src).group(1)
@@ -213,18 +213,45 @@ jobs:
 
           host_overrides = "\n".join(abs_methods)
 
+          def get_plugin_load_args(iface_pattern):
+              f = find_file(iface_pattern)
+              src = open(f, encoding='utf-8').read()
+              m = re.search(r'public\s+(?:abstract|virtual)\s+void\s+Load\s*\(([^)]*)\)', src)
+              if not m:
+                  return "h, fs, opts"
+              args = []
+              for p in m.group(1).split(','):
+                  p = p.strip()
+                  if not p:
+                      continue
+                  ptype = p.split()[0]
+                  if 'HostInterface' in ptype:
+                      args.append('h')
+                  elif 'FileSystem' in ptype:
+                      args.append('fs')
+                  elif 'BaseOptions' in ptype:
+                      args.append('opts')
+                  elif ptype == 'object':
+                      args.append('null!')
+                  else:
+                      args.append('default!')
+              return ", ".join(args)
+
+          tex_load_args = get_plugin_load_args('src-openbve/source/**/TextureInterface.cs')
+          obj_load_args = get_plugin_load_args('src-openbve/source/**/ObjectInterface.cs')
+          snd_load_args = get_plugin_load_args('src-openbve/source/**/SoundInterface.cs')
+          rte_load_args = get_plugin_load_args('src-openbve/source/**/RouteInterface.cs')
+
           fs_src = open(fs_file, encoding='utf-8').read()
           if re.search(r'FromCommandLineArgs\s*\(\s*string\[\]\s+\w+\s*,\s*HostInterface', fs_src):
               fs_init = "var fs = FileSystem.FromCommandLineArgs(new string[0], host);"
           else:
               fs_init = "var fs = FileSystem.FromCommandLineArgs(new string[0]);"
 
-          ren_src = open(renderer_file, encoding='utf-8').read()
-          if re.search(r'public\s+BaseRenderer\s*\(\s*HostInterface\s+\w+\s*,\s*FileSystem\s+\w+\s*,\s*BaseOptions', ren_src):
-              ren_ctor = "public AndroidRenderer(HostInterface h, FileSystem fs) : base(h, fs, new BaseOptions()) { }"
-          else:
-              ren_ctor = "public AndroidRenderer(HostInterface h, FileSystem fs) : base(h, fs) { }"
+          opts_src = open(options_file, encoding='utf-8').read()
+          set_view_dist = "opts.ViewingDistance = viewDist;" if "ViewingDistance" in opts_src else ""
 
+          ren_src = open(renderer_file, encoding='utf-8').read()
           ren_abs = []
           for m in re.finditer(r'public\s+abstract\s+([\w<>\[\],\.\?\s]+?)\s+(\w+)\s*\(([^)]*)\)\s*;', ren_src):
               ret_type, name, params = m.group(1).strip(), m.group(2).strip(), m.group(3).strip()
@@ -238,7 +265,15 @@ jobs:
           else:
               cr_init = "currentRoute = new CurrentRoute(renderer);"
 
-          extra_usings = "\n".join(sorted(set(host_usings + [
+          all_usings = sorted(set(host_usings + [
+              "using System;",
+              "using System.Collections.Generic;",
+              "using System.IO;",
+              "using System.Linq;",
+              "using System.Reflection;",
+              "using System.Runtime.InteropServices;",
+              "using System.Text;",
+              "using Android.Opengl;",
               "using OpenBveApi;",
               "using OpenBveApi.FileSystem;",
               f"using {host_ns};",
@@ -247,24 +282,18 @@ jobs:
               "using OpenBveApi.Sounds;",
               "using OpenBveApi.Textures;",
               "using OpenBveApi.Trains;",
-          ])))
+              "using OpenTK;",
+              "using OpenTK.Graphics;",
+              "using OpenTK.Graphics.OpenGL;",
+              "using LibRender2;",
+              "using LibRender2.Viewports;",
+              "using RouteManager2;",
+              "using TrainManager;",
+          ]))
+          usings_block = "\n".join(all_usings)
 
           bridge_cs = f'''#nullable enable
-          using System;
-          using System.Collections.Generic;
-          using System.IO;
-          using System.Linq;
-          using System.Reflection;
-          using System.Runtime.InteropServices;
-          using System.Text;
-          using Android.Opengl;
-          {extra_usings}
-          using OpenTK;
-          using OpenTK.Graphics;
-          using OpenTK.Graphics.OpenGL;
-          using LibRender2;
-          using RouteManager2;
-          using TrainManager;
+          {usings_block}
 
           namespace OpenBveAndroid
           {{
@@ -274,6 +303,7 @@ jobs:
                   private static IGraphicsContext? glContext;
                   private static IntPtr libGlHandle;
                   private static AndroidHost? host;
+                  private static BaseOptions? options;
                   private static AndroidRenderer? renderer;
                   private static CurrentRoute? currentRoute;
                   private static readonly List<TextureInterface> texPlugins = new();
@@ -283,6 +313,9 @@ jobs:
 
                   [DllImport("libGL.so", EntryPoint = "gl4es_GetProcAddress")]
                   private static extern IntPtr Gl4esGetProcAddress(string name);
+
+                  [DllImport("libEGL.so", EntryPoint = "eglGetProcAddress")]
+                  private static extern IntPtr EglGetProcAddress(string name);
 
                   public static void InitOpenGlContext()
                   {{
@@ -298,7 +331,7 @@ jobs:
                           if (p != IntPtr.Zero) return p;
                           if (libGlHandle != IntPtr.Zero && NativeLibrary.TryGetExport(libGlHandle, name, out IntPtr sym))
                               return sym;
-                          return EGL14.EglGetProcAddress(name);
+                          return EglGetProcAddress(name);
                       }}, () => handle);
                       glContext.MakeCurrent(null);
                       glContext.LoadAll();
@@ -315,28 +348,31 @@ jobs:
                       {fs_init}
                       fs.DataFolder = dataFolder;
 
-                      renderer = new AndroidRenderer(host, fs);
+                      options = new BaseOptions();
+                      {set_view_dist}
+
+                      renderer = new AndroidRenderer(host, options, fs);
                       host.Renderer = renderer;
-                      renderer.OptionViewingDistance = viewDist;
                       renderer.Initialize();
 
                       onProgress("3/4 Memuat plugin OpenBVE...");
-                      LoadPlugins(host, fs);
+                      LoadPlugins(host, fs, options);
 
                       onProgress("4/4 Memuat rute & objek 3D...");
                       {cr_init}
                       object routeObj = currentRoute;
                       var rPlugin = routePlugins.FirstOrDefault(p => p.CanLoadRoute(routePath));
                       if (rPlugin == null)
-                          throw new Exception("Plugin rute tidak ditemukan untuk: " + Path.GetFileName(routePath));
+                          throw new Exception("Plugin rute tidak ditemukan untuk: " + System.IO.Path.GetFileName(routePath));
 
+                      string railwayDir = System.IO.Path.GetDirectoryName(System.IO.Path.GetDirectoryName(routePath)!) ?? "";
                       bool ok = rPlugin.LoadRoute(routePath, encoding, trainPath,
-                          Path.Combine(Path.GetDirectoryName(Path.GetDirectoryName(routePath)!) ?? "", "Object"),
-                          Path.Combine(Path.GetDirectoryName(Path.GetDirectoryName(routePath)!) ?? "", "Sound"),
+                          System.IO.Path.Combine(railwayDir, "Object"),
+                          System.IO.Path.Combine(railwayDir, "Sound"),
                           false, ref routeObj);
 
                       if (!ok)
-                          throw new Exception("Gagal mem-parsing file rute: " + Path.GetFileName(routePath));
+                          throw new Exception("Gagal mem-parsing file rute: " + System.IO.Path.GetFileName(routePath));
 
                       renderer.Camera.AbsolutePosition = new OpenBveApi.Math.Vector3(0, 2.8, 0);
                       renderer.Camera.AbsoluteDirection = new OpenBveApi.Math.Vector3(0, 0, 1);
@@ -347,7 +383,7 @@ jobs:
                       IsReady = true;
                   }}
 
-                  private static void LoadPlugins(HostInterface h, FileSystem fs)
+                  private static void LoadPlugins(HostInterface h, FileSystem fs, BaseOptions opts)
                   {{
                       texPlugins.Clear();
                       objPlugins.Clear();
@@ -376,25 +412,25 @@ jobs:
                                   if (typeof(TextureInterface).IsAssignableFrom(t))
                                   {{
                                       var p = (TextureInterface)Activator.CreateInstance(t)!;
-                                      p.Load(h, fs);
+                                      p.Load({tex_load_args});
                                       texPlugins.Add(p);
                                   }}
                                   else if (typeof(ObjectInterface).IsAssignableFrom(t))
                                   {{
                                       var p = (ObjectInterface)Activator.CreateInstance(t)!;
-                                      p.Load(h, fs);
+                                      p.Load({obj_load_args});
                                       objPlugins.Add(p);
                                   }}
                                   else if (typeof(SoundInterface).IsAssignableFrom(t))
                                   {{
                                       var p = (SoundInterface)Activator.CreateInstance(t)!;
-                                      p.Load(h, fs);
+                                      p.Load({snd_load_args});
                                       sndPlugins.Add(p);
                                   }}
                                   else if (typeof(RouteInterface).IsAssignableFrom(t))
                                   {{
                                       var p = (RouteInterface)Activator.CreateInstance(t)!;
-                                      p.Load(h, fs);
+                                      p.Load({rte_load_args});
                                       routePlugins.Add(p);
                                   }}
                               }}
@@ -411,7 +447,7 @@ jobs:
                       if (renderer == null) return;
                       renderer.Screen.Width = w;
                       renderer.Screen.Height = h;
-                      renderer.UpdateViewport(LibRender2.Viewports.ViewportMode.Scenery);
+                      renderer.UpdateViewport((ViewportChangeMode)0);
                   }}
 
                   public static void RenderFrame(double dt)
@@ -419,7 +455,8 @@ jobs:
                       if (!IsReady || renderer == null) return;
                       GL.ClearColor(0.45f, 0.68f, 0.92f, 1.0f);
                       GL.Clear(ClearBufferMask.ColorBufferBit | ClearBufferMask.DepthBufferBit);
-                      renderer.RenderScene(dt);
+                      renderer.VisibleObjects.RenderOpaqueFaces(dt);
+                      renderer.VisibleObjects.RenderAlphaFaces(dt);
                       GL.Flush();
                   }}
 
@@ -442,7 +479,7 @@ jobs:
 
                   private class AndroidRenderer : BaseRenderer
                   {{
-                      {ren_ctor}
+                      public AndroidRenderer(HostInterface h, BaseOptions opts, FileSystem fs) : base(h, opts, fs) {{ }}
           {ren_overrides}
                   }}
 
@@ -454,6 +491,7 @@ jobs:
                       public AndroidRenderer? Renderer;
 
                       public AndroidHost(List<TextureInterface> t, List<ObjectInterface> o, List<SoundInterface> s)
+                          : base((HostApplication)0)
                       {{
                           textures = t;
                           objects = o;
@@ -462,7 +500,7 @@ jobs:
 
                       public override bool LoadTexture(ref OpenBveApi.Textures.Texture Texture, OpenGlTextureWrapMode WrapMode)
                       {{
-                          return Renderer != null && Renderer.TextureManager.LoadTexture(ref Texture, WrapMode, DateTime.Now, 0);
+                          return Renderer != null && Renderer.TextureManager.LoadTexture(ref Texture, WrapMode, 0, default, 0);
                       }}
 
                       public override bool LoadTexture(string Path, TextureParameters Parameters, out OpenBveApi.Textures.Texture Texture)

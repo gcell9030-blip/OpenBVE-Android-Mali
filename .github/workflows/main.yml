@@ -314,11 +314,613 @@ jobs:
           }
           '''
           open('src-openbve/source/OpenBveApi/AndroidDisplayDevice.cs', 'w', encoding='utf-8').write(display_device_cs)
+
+          gdi_shim_cs = '''using System;
+          using System.Collections.Generic;
+          using System.Drawing;
+          using System.IO;
+          using System.Runtime.InteropServices;
+
+          namespace OpenBveApi.GdiShim
+          {
+              [Flags]
+              public enum FontStyle
+              {
+                  Regular = 0,
+                  Bold = 1,
+                  Italic = 2,
+                  Underline = 4,
+                  Strikeout = 8
+              }
+
+              public enum GraphicsUnit
+              {
+                  World = 0,
+                  Display = 1,
+                  Pixel = 2,
+                  Point = 3,
+                  Inch = 4,
+                  Document = 5,
+                  Millimeter = 6
+              }
+
+              public enum StringAlignment
+              {
+                  Near = 0,
+                  Center = 1,
+                  Far = 2
+              }
+
+              [Flags]
+              public enum StringFormatFlags
+              {
+                  DirectionRightToLeft = 1,
+                  DirectionVertical = 2,
+                  FitBlackBox = 4,
+                  DisplayFormatControl = 32,
+                  NoFontFallback = 1024,
+                  MeasureTrailingSpaces = 2048,
+                  NoWrap = 4096,
+                  LineLimit = 8192,
+                  NoClip = 16384
+              }
+
+              public enum TextRenderingHint
+              {
+                  SystemDefault = 0,
+                  SingleBitPerPixelGridFit = 1,
+                  SingleBitPerPixel = 2,
+                  AntiAliasGridFit = 3,
+                  AntiAlias = 4,
+                  ClearTypeGridFit = 5
+              }
+
+              public enum SmoothingMode
+              {
+                  Invalid = -1,
+                  Default = 0,
+                  HighSpeed = 1,
+                  HighQuality = 2,
+                  None = 3,
+                  AntiAlias = 4
+              }
+
+              public enum InterpolationMode
+              {
+                  Invalid = -1,
+                  Default = 0,
+                  Low = 1,
+                  High = 2,
+                  Bilinear = 3,
+                  Bicubic = 4,
+                  NearestNeighbor = 5,
+                  HighQualityBilinear = 6,
+                  HighQualityBicubic = 7
+              }
+
+              public enum PixelFormat
+              {
+                  Undefined = 0,
+                  DontCare = 0,
+                  Format1bppIndexed = 196865,
+                  Format4bppIndexed = 197634,
+                  Format8bppIndexed = 198659,
+                  Format16bppGrayScale = 1052676,
+                  Format16bppRgb555 = 135173,
+                  Format16bppRgb565 = 135174,
+                  Format16bppArgb1555 = 397319,
+                  Format24bppRgb = 137224,
+                  Format32bppRgb = 139273,
+                  Format32bppArgb = 2498570,
+                  Format32bppPArgb = 925707,
+                  Format48bppRgb = 1060876,
+                  Format64bppArgb = 3424269,
+                  Format64bppPArgb = 1851406,
+                  Canonical = 2097152,
+                  Extended = 1048576,
+                  Gdi = 131072,
+                  Alpha = 262144,
+                  PAlpha = 524288,
+                  Indexed = 65536,
+                  Max = 15
+              }
+
+              public enum ImageLockMode
+              {
+                  ReadOnly = 1,
+                  WriteOnly = 2,
+                  ReadWrite = 3,
+                  UserInputBuffer = 4
+              }
+
+              public class ImageFormat
+              {
+                  public static readonly ImageFormat Png = new ImageFormat();
+                  public static readonly ImageFormat Bmp = new ImageFormat();
+                  public static readonly ImageFormat Jpeg = new ImageFormat();
+                  public static readonly ImageFormat Gif = new ImageFormat();
+                  public static readonly ImageFormat Tiff = new ImageFormat();
+                  public static readonly ImageFormat MemoryBmp = new ImageFormat();
+              }
+
+              public class FontFamily : IDisposable
+              {
+                  public string Name { get; private set; }
+                  public FontFamily(string name) { Name = string.IsNullOrEmpty(name) ? "SansSerif" : name; }
+                  public static FontFamily GenericSansSerif { get { return new FontFamily("SansSerif"); } }
+                  public static FontFamily GenericSerif { get { return new FontFamily("Serif"); } }
+                  public static FontFamily GenericMonospace { get { return new FontFamily("Monospace"); } }
+                  public static FontFamily[] Families { get { return new FontFamily[] { GenericSansSerif, GenericSerif, GenericMonospace }; } }
+                  public bool IsStyleAvailable(FontStyle style) { return true; }
+                  public int GetEmHeight(FontStyle style) { return 2048; }
+                  public int GetCellAscent(FontStyle style) { return 1638; }
+                  public int GetCellDescent(FontStyle style) { return 410; }
+                  public int GetLineSpacing(FontStyle style) { return 2355; }
+                  public void Dispose() { }
+              }
+
+              public class Font : IDisposable
+              {
+                  public FontFamily FontFamily { get; private set; }
+                  public float Size { get; private set; }
+                  public float SizeInPoints { get { return Size; } }
+                  public FontStyle Style { get; private set; }
+                  public GraphicsUnit Unit { get; private set; }
+                  public string Name { get { return FontFamily.Name; } }
+                  public bool Bold { get { return (Style & FontStyle.Bold) != 0; } }
+                  public bool Italic { get { return (Style & FontStyle.Italic) != 0; } }
+                  public bool Underline { get { return (Style & FontStyle.Underline) != 0; } }
+                  public int Height { get { return (int)System.Math.Ceiling(Size * 1.35f); } }
+
+                  public Font(FontFamily family, float emSize, FontStyle style, GraphicsUnit unit)
+                  {
+                      FontFamily = family ?? FontFamily.GenericSansSerif;
+                      Size = emSize > 0 ? emSize : 12.0f;
+                      Style = style;
+                      Unit = unit;
+                  }
+                  public Font(FontFamily family, float emSize, FontStyle style) : this(family, emSize, style, GraphicsUnit.Point) { }
+                  public Font(FontFamily family, float emSize, GraphicsUnit unit) : this(family, emSize, FontStyle.Regular, unit) { }
+                  public Font(FontFamily family, float emSize) : this(family, emSize, FontStyle.Regular, GraphicsUnit.Point) { }
+                  public Font(string familyName, float emSize, FontStyle style, GraphicsUnit unit) : this(new FontFamily(familyName), emSize, style, unit) { }
+                  public Font(string familyName, float emSize, FontStyle style) : this(new FontFamily(familyName), emSize, style, GraphicsUnit.Point) { }
+                  public Font(string familyName, float emSize, GraphicsUnit unit) : this(new FontFamily(familyName), emSize, FontStyle.Regular, unit) { }
+                  public Font(string familyName, float emSize) : this(new FontFamily(familyName), emSize, FontStyle.Regular, GraphicsUnit.Point) { }
+                  public Font(Font prototype, FontStyle newStyle) : this(prototype != null ? prototype.FontFamily : FontFamily.GenericSansSerif, prototype != null ? prototype.Size : 12.0f, newStyle, prototype != null ? prototype.Unit : GraphicsUnit.Point) { }
+
+                  public float GetHeight() { return Size * 1.35f; }
+                  public float GetHeight(Graphics graphics) { return GetHeight(); }
+                  public float GetHeight(float dpi) { return GetHeight(); }
+                  public object Clone() { return new Font(FontFamily, Size, Style, Unit); }
+                  public void Dispose() { }
+              }
+
+              public class StringFormat : IDisposable
+              {
+                  public StringAlignment Alignment { get; set; }
+                  public StringAlignment LineAlignment { get; set; }
+                  public StringFormatFlags FormatFlags { get; set; }
+                  public StringFormat() { }
+                  public StringFormat(StringFormatFlags options) { FormatFlags = options; }
+                  public StringFormat(StringFormat format)
+                  {
+                      if (format != null)
+                      {
+                          Alignment = format.Alignment;
+                          LineAlignment = format.LineAlignment;
+                          FormatFlags = format.FormatFlags;
+                      }
+                  }
+                  public static StringFormat GenericDefault { get { return new StringFormat(); } }
+                  public static StringFormat GenericTypographic { get { return new StringFormat(StringFormatFlags.NoClip | StringFormatFlags.FitBlackBox); } }
+                  public void SetTabStops(float firstTabOffset, float[] tabStops) { }
+                  public void Dispose() { }
+              }
+
+              public abstract class Brush : IDisposable
+              {
+                  public virtual void Dispose() { }
+              }
+
+              public class SolidBrush : Brush
+              {
+                  public Color Color { get; set; }
+                  public SolidBrush(Color color) { Color = color; }
+              }
+
+              public static class Brushes
+              {
+                  public static Brush White { get { return new SolidBrush(Color.White); } }
+                  public static Brush Black { get { return new SolidBrush(Color.Black); } }
+                  public static Brush Transparent { get { return new SolidBrush(Color.Transparent); } }
+                  public static Brush Red { get { return new SolidBrush(Color.Red); } }
+                  public static Brush Green { get { return new SolidBrush(Color.Green); } }
+                  public static Brush Blue { get { return new SolidBrush(Color.Blue); } }
+                  public static Brush Yellow { get { return new SolidBrush(Color.Yellow); } }
+                  public static Brush Gray { get { return new SolidBrush(Color.Gray); } }
+              }
+
+              public class Pen : IDisposable
+              {
+                  public Color Color { get; set; }
+                  public float Width { get; set; }
+                  public Pen(Color color) : this(color, 1.0f) { }
+                  public Pen(Color color, float width) { Color = color; Width = width; }
+                  public Pen(Brush brush) : this(brush is SolidBrush sb ? sb.Color : Color.White, 1.0f) { }
+                  public Pen(Brush brush, float width) : this(brush is SolidBrush sb ? sb.Color : Color.White, width) { }
+                  public void Dispose() { }
+              }
+
+              public static class Pens
+              {
+                  public static Pen White { get { return new Pen(Color.White); } }
+                  public static Pen Black { get { return new Pen(Color.Black); } }
+                  public static Pen Red { get { return new Pen(Color.Red); } }
+                  public static Pen Green { get { return new Pen(Color.Green); } }
+                  public static Pen Blue { get { return new Pen(Color.Blue); } }
+                  public static Pen Yellow { get { return new Pen(Color.Yellow); } }
+              }
+
+              public class BitmapData
+              {
+                  public int Width { get; set; }
+                  public int Height { get; set; }
+                  public int Stride { get; set; }
+                  public PixelFormat PixelFormat { get; set; }
+                  public IntPtr Scan0 { get; set; }
+                  public int Reserved { get; set; }
+              }
+
+              public class Image : IDisposable
+              {
+                  public int Width { get; protected set; }
+                  public int Height { get; protected set; }
+                  public Size Size { get { return new Size(Width, Height); } }
+                  public PixelFormat PixelFormat { get; protected set; }
+                  public float HorizontalResolution { get { return 96.0f; } }
+                  public float VerticalResolution { get { return 96.0f; } }
+                  public ImageFormat RawFormat { get { return ImageFormat.Png; } }
+
+                  public static Image FromFile(string filename) { return new Bitmap(filename); }
+                  public static Image FromStream(Stream stream) { return new Bitmap(stream); }
+                  public void Save(string filename) { }
+                  public void Save(string filename, ImageFormat format) { }
+                  public void Save(Stream stream, ImageFormat format) { }
+                  public virtual object Clone() { return new Bitmap(Width, Height, PixelFormat); }
+                  public virtual void Dispose() { }
+              }
+
+              public class Bitmap : Image
+              {
+                  internal int[] Pixels;
+                  private GCHandle _pin;
+                  private bool _isPinned;
+
+                  public Bitmap(int width, int height) : this(width, height, PixelFormat.Format32bppArgb) { }
+                  public Bitmap(int width, int height, PixelFormat format)
+                  {
+                      Width = width > 0 ? width : 1;
+                      Height = height > 0 ? height : 1;
+                      PixelFormat = PixelFormat.Format32bppArgb;
+                      Pixels = new int[Width * Height];
+                  }
+                  public Bitmap(int width, int height, int stride, PixelFormat format, IntPtr scan0) : this(width, height, format)
+                  {
+                      if (scan0 != IntPtr.Zero)
+                      {
+                          for (int y = 0; y < Height; y++)
+                          {
+                              Marshal.Copy(IntPtr.Add(scan0, y * stride), Pixels, y * Width, Width);
+                          }
+                      }
+                  }
+                  public Bitmap(Image original) : this(original != null ? original.Width : 1, original != null ? original.Height : 1)
+                  {
+                      if (original is Bitmap b && b.Pixels.Length == Pixels.Length)
+                          Array.Copy(b.Pixels, Pixels, Pixels.Length);
+                  }
+                  public Bitmap(Image original, int width, int height) : this(width, height) { }
+                  public Bitmap(Image original, Size newSize) : this(newSize.Width, newSize.Height) { }
+                  public Bitmap(string filename) : this(1, 1) { }
+                  public Bitmap(Stream stream) : this(1, 1) { }
+
+                  public Color GetPixel(int x, int y)
+                  {
+                      if (x < 0 || y < 0 || x >= Width || y >= Height) return Color.Transparent;
+                      return Color.FromArgb(Pixels[y * Width + x]);
+                  }
+
+                  public void SetPixel(int x, int y, Color color)
+                  {
+                      if (x < 0 || y < 0 || x >= Width || y >= Height) return;
+                      Pixels[y * Width + x] = color.ToArgb();
+                  }
+
+                  public BitmapData LockBits(Rectangle rect, ImageLockMode flags, PixelFormat format)
+                  {
+                      if (!_isPinned)
+                      {
+                          _pin = GCHandle.Alloc(Pixels, GCHandleType.Pinned);
+                          _isPinned = true;
+                      }
+                      int rx = System.Math.Max(0, System.Math.Min(rect.X, Width - 1));
+                      int ry = System.Math.Max(0, System.Math.Min(rect.Y, Height - 1));
+                      return new BitmapData
+                      {
+                          Width = Width,
+                          Height = Height,
+                          Stride = Width * 4,
+                          PixelFormat = PixelFormat.Format32bppArgb,
+                          Scan0 = IntPtr.Add(_pin.AddrOfPinnedObject(), (ry * Width + rx) * 4)
+                      };
+                  }
+
+                  public void UnlockBits(BitmapData bitmapdata)
+                  {
+                      if (_isPinned)
+                      {
+                          _pin.Free();
+                          _isPinned = false;
+                      }
+                  }
+
+                  public Bitmap Clone(Rectangle rect, PixelFormat format)
+                  {
+                      int w = System.Math.Max(1, rect.Width);
+                      int h = System.Math.Max(1, rect.Height);
+                      var res = new Bitmap(w, h, format);
+                      for (int y = 0; y < h; y++)
+                      {
+                          int sy = rect.Y + y;
+                          if (sy < 0 || sy >= Height) continue;
+                          for (int x = 0; x < w; x++)
+                          {
+                              int sx = rect.X + x;
+                              if (sx >= 0 && sx < Width)
+                                  res.Pixels[y * w + x] = Pixels[sy * Width + sx];
+                          }
+                      }
+                      return res;
+                  }
+
+                  public override void Dispose()
+                  {
+                      if (_isPinned)
+                      {
+                          _pin.Free();
+                          _isPinned = false;
+                      }
+                  }
+              }
+
+              public class Graphics : IDisposable
+              {
+                  private readonly Bitmap _target;
+                  public TextRenderingHint TextRenderingHint { get; set; }
+                  public SmoothingMode SmoothingMode { get; set; }
+                  public InterpolationMode InterpolationMode { get; set; }
+
+                  private Graphics(Bitmap target) { _target = target; }
+
+                  public static Graphics FromImage(Image image)
+                  {
+                      var bmp = image as Bitmap ?? new Bitmap(1, 1);
+                      return new Graphics(bmp);
+                  }
+
+                  public void Clear(Color color)
+                  {
+                      int c = color.ToArgb();
+                      for (int i = 0; i < _target.Pixels.Length; i++)
+                          _target.Pixels[i] = c;
+                  }
+
+                  public SizeF MeasureString(string text, Font font)
+                  {
+                      if (string.IsNullOrEmpty(text)) return new SizeF(1.0f, font != null ? font.Size * 1.2f : 12.0f);
+                      float sz = font != null ? font.Size : 12.0f;
+                      string[] lines = text.Split('\n');
+                      int maxLen = 1;
+                      for (int i = 0; i < lines.Length; i++)
+                          if (lines[i].Length > maxLen) maxLen = lines[i].Length;
+                      return new SizeF(maxLen * sz * 0.62f + 2.0f, lines.Length * sz * 1.3f + 2.0f);
+                  }
+
+                  public SizeF MeasureString(string text, Font font, int width) { return MeasureString(text, font); }
+                  public SizeF MeasureString(string text, Font font, SizeF layoutArea) { return MeasureString(text, font); }
+                  public SizeF MeasureString(string text, Font font, PointF origin, StringFormat stringFormat) { return MeasureString(text, font); }
+                  public SizeF MeasureString(string text, Font font, SizeF layoutArea, StringFormat stringFormat) { return MeasureString(text, font); }
+                  public SizeF MeasureString(string text, Font font, int width, StringFormat format) { return MeasureString(text, font); }
+                  public SizeF MeasureString(string text, Font font, SizeF layoutArea, StringFormat stringFormat, out int charactersFitted, out int linesFilled)
+                  {
+                      charactersFitted = text != null ? text.Length : 0;
+                      linesFilled = 1;
+                      return MeasureString(text, font);
+                  }
+
+                  public void DrawString(string s, Font font, Brush brush, float x, float y)
+                  {
+                      DrawString(s, font, brush, new RectangleF(x, y, _target.Width, _target.Height), null);
+                  }
+
+                  public void DrawString(string s, Font font, Brush brush, PointF point)
+                  {
+                      DrawString(s, font, brush, point.X, point.Y);
+                  }
+
+                  public void DrawString(string s, Font font, Brush brush, PointF point, StringFormat format)
+                  {
+                      DrawString(s, font, brush, point.X, point.Y);
+                  }
+
+                  public void DrawString(string s, Font font, Brush brush, float x, float y, StringFormat format)
+                  {
+                      DrawString(s, font, brush, x, y);
+                  }
+
+                  public void DrawString(string s, Font font, Brush brush, RectangleF layoutRectangle)
+                  {
+                      DrawString(s, font, brush, layoutRectangle, null);
+                  }
+
+                  public void DrawString(string s, Font font, Brush brush, RectangleF layoutRectangle, StringFormat format)
+                  {
+                      if (string.IsNullOrEmpty(s)) return;
+                      Color col = brush is SolidBrush sb ? sb.Color : Color.White;
+                      int argb = unchecked((int)0xFF000000) | (col.ToArgb() & 0x00FFFFFF);
+                      float sz = font != null ? font.Size : 12.0f;
+                      int scale = System.Math.Max(1, (int)System.Math.Round(sz / 8.0f));
+                      int advance = 6 * scale;
+                      int lineH = 9 * scale;
+                      int cx = (int)System.Math.Round(layoutRectangle.X);
+                      int cy = (int)System.Math.Round(layoutRectangle.Y);
+
+                      for (int idx = 0; idx < s.Length; idx++)
+                      {
+                          char ch = s[idx];
+                          if (ch == '\r') continue;
+                          if (ch == '\n')
+                          {
+                              cx = (int)System.Math.Round(layoutRectangle.X);
+                              cy += lineH;
+                              continue;
+                          }
+                          if (ch != ' ')
+                          {
+                              uint bits = GetGlyph5x7(ch);
+                              for (int row = 0; row < 7; row++)
+                              {
+                                  for (int colIdx = 0; colIdx < 5; colIdx++)
+                                  {
+                                      int bitPos = (6 - row) * 5 + (4 - colIdx);
+                                      if (((bits >> bitPos) & 1u) != 0)
+                                      {
+                                          for (int dy = 0; dy < scale; dy++)
+                                              for (int dx = 0; dx < scale; dx++)
+                                                  _target.SetPixel(cx + colIdx * scale + dx, cy + row * scale + dy, Color.FromArgb(argb));
+                                      }
+                                  }
+                              }
+                          }
+                          cx += advance;
+                      }
+                  }
+
+                  private static uint GetGlyph5x7(char c)
+                  {
+                      switch (char.ToUpperInvariant(c))
+                      {
+                          case '0': return 0x0E8C62E;
+                          case '1': return 0x046211F;
+                          case '2': return 0x0E88C9F;
+                          case '3': return 0x0E8862E;
+                          case '4': return 0x0232BF2;
+                          case '5': return 0x1F83C2E;
+                          case '6': return 0x0643E2E;
+                          case '7': return 0x1F08884;
+                          case '8': return 0x0E8BA2E;
+                          case '9': return 0x0E8BC4C;
+                          case 'A': return 0x04547F1;
+                          case 'B': return 0x1E8BE2E;
+                          case 'C': return 0x0E8C22E;
+                          case 'D': return 0x1C9465C;
+                          case 'E': return 0x1F83E1F;
+                          case 'F': return 0x1F83E10;
+                          case 'G': return 0x0E8CE2F;
+                          case 'H': return 0x118FE31;
+                          case 'I': return 0x0E2108E;
+                          case 'J': return 0x0710A4C;
+                          case 'K': return 0x1197251;
+                          case 'L': return 0x108421F;
+                          case 'M': return 0x11DD631;
+                          case 'N': return 0x11CD671;
+                          case 'O': return 0x0E8C62E;
+                          case 'P': return 0x1E8BE10;
+                          case 'Q': return 0x0E8C6AD;
+                          case 'R': return 0x1E8BE51;
+                          case 'S': return 0x0E8382E;
+                          case 'T': return 0x1F21084;
+                          case 'U': return 0x118C62E;
+                          case 'V': return 0x118C544;
+                          case 'W': return 0x118D6B5;
+                          case 'X': return 0x1151151;
+                          case 'Y': return 0x1151084;
+                          case 'Z': return 0x1F0889F;
+                          case '.': return 0x0000084;
+                          case ',': return 0x0000088;
+                          case ':': return 0x0020080;
+                          case ';': return 0x0020088;
+                          case '-': return 0x0003E00;
+                          case '+': return 0x0023E80;
+                          case '/': return 0x0111110;
+                          case '(': return 0x0221042;
+                          case ')': return 0x0821088;
+                          case '!': return 0x0421004;
+                          case '?': return 0x0E88804;
+                          case '=': return 0x003C0F0;
+                          case '%': return 0x1991333;
+                          default:  return 0x1F8C63F;
+                      }
+                  }
+
+                  public void FillRectangle(Brush brush, float x, float y, float width, float height)
+                  {
+                      Color col = brush is SolidBrush sb ? sb.Color : Color.White;
+                      int x0 = (int)System.Math.Round(x);
+                      int y0 = (int)System.Math.Round(y);
+                      int x1 = (int)System.Math.Round(x + width);
+                      int y1 = (int)System.Math.Round(y + height);
+                      for (int py = y0; py < y1; py++)
+                          for (int px = x0; px < x1; px++)
+                              _target.SetPixel(px, py, col);
+                  }
+                  public void FillRectangle(Brush brush, Rectangle rect) { FillRectangle(brush, rect.X, rect.Y, rect.Width, rect.Height); }
+                  public void FillRectangle(Brush brush, RectangleF rect) { FillRectangle(brush, rect.X, rect.Y, rect.Width, rect.Height); }
+                  public void FillRectangle(Brush brush, int x, int y, int width, int height) { FillRectangle(brush, (float)x, (float)y, (float)width, (float)height); }
+                  public void DrawRectangle(Pen pen, float x, float y, float width, float height) { }
+                  public void DrawRectangle(Pen pen, int x, int y, int width, int height) { }
+                  public void DrawRectangle(Pen pen, Rectangle rect) { }
+                  public void DrawLine(Pen pen, float x1, float y1, float x2, float y2) { }
+                  public void DrawLine(Pen pen, int x1, int y1, int x2, int y2) { }
+                  public void DrawImage(Image image, int x, int y) { }
+                  public void DrawImage(Image image, float x, float y) { }
+                  public void DrawImage(Image image, Rectangle destRect, Rectangle srcRect, GraphicsUnit srcUnit) { }
+                  public void DrawImage(Image image, Rectangle destRect, int srcX, int srcY, int srcWidth, int srcHeight, GraphicsUnit srcUnit) { }
+                  public void Flush() { }
+                  public void Dispose() { }
+              }
+          }
+          '''
+          open('src-openbve/source/OpenBveApi/AndroidGdiShim.cs', 'w', encoding='utf-8').write(gdi_shim_cs)
+
           api_csproj = 'src-openbve/source/OpenBveApi/OpenBveApi.csproj'
           api_txt = open(api_csproj, encoding='utf-8').read()
-          if '<Compile Include=' in api_txt and 'AndroidDisplayDevice.cs' not in api_txt:
-              api_txt = api_txt.replace('</Project>', '  <ItemGroup>\n    <Compile Include="AndroidDisplayDevice.cs" />\n  </ItemGroup>\n</Project>')
+          if '<Compile Include=' in api_txt:
+              for extra_cs in ('AndroidDisplayDevice.cs', 'AndroidGdiShim.cs'):
+                  if extra_cs not in api_txt:
+                      api_txt = api_txt.replace('</Project>', f'  <ItemGroup>\n    <Compile Include="{extra_cs}" />\n  </ItemGroup>\n</Project>')
               open(api_csproj, 'w', encoding='utf-8').write(api_txt)
+
+          gdi_aliases = '''using Font = OpenBveApi.GdiShim.Font;
+          using FontFamily = OpenBveApi.GdiShim.FontFamily;
+          using FontStyle = OpenBveApi.GdiShim.FontStyle;
+          using GraphicsUnit = OpenBveApi.GdiShim.GraphicsUnit;
+          using StringFormat = OpenBveApi.GdiShim.StringFormat;
+          using StringFormatFlags = OpenBveApi.GdiShim.StringFormatFlags;
+          using StringAlignment = OpenBveApi.GdiShim.StringAlignment;
+          using Bitmap = OpenBveApi.GdiShim.Bitmap;
+          using Image = OpenBveApi.GdiShim.Image;
+          using Graphics = OpenBveApi.GdiShim.Graphics;
+          using Brush = OpenBveApi.GdiShim.Brush;
+          using SolidBrush = OpenBveApi.GdiShim.SolidBrush;
+          using Brushes = OpenBveApi.GdiShim.Brushes;
+          using Pen = OpenBveApi.GdiShim.Pen;
+          using Pens = OpenBveApi.GdiShim.Pens;
+          using BitmapData = OpenBveApi.GdiShim.BitmapData;
+          using ImageLockMode = OpenBveApi.GdiShim.ImageLockMode;
+          using TextRenderingHint = OpenBveApi.GdiShim.TextRenderingHint;
+          using SmoothingMode = OpenBveApi.GdiShim.SmoothingMode;
+          using InterpolationMode = OpenBveApi.GdiShim.InterpolationMode;'''
 
           def strip_sync_names(code):
               for cls in ('EventWaitHandle', 'Mutex'):
@@ -370,7 +972,8 @@ jobs:
           android_exe_fallback = 'System.IO.Path.Combine(System.Environment.GetFolderPath(System.Environment.SpecialFolder.Personal), "OpenBve.exe")'
 
           for cs_file in glob.glob('src-openbve/source/**/*.cs', recursive=True):
-              if os.path.basename(cs_file) == 'AndroidDisplayDevice.cs':
+              bname = os.path.basename(cs_file)
+              if bname in ('AndroidDisplayDevice.cs', 'AndroidGdiShim.cs'):
                   continue
               orig = open(cs_file, encoding='utf-8', errors='ignore').read()
               patched = strip_sync_names(orig)
@@ -393,7 +996,19 @@ jobs:
               patched = re.sub(r'\b(?:OpenTK\.)?DisplayResolution\b', 'OpenBveApi.AndroidDisplayResolution', patched)
               patched = re.sub(r'\b(?:OpenTK\.)?DisplayIndex\.\w+\b', '0', patched)
               patched = re.sub(r'\b(?:OpenTK\.)?DisplayIndex\b', 'int', patched)
-              if os.path.basename(cs_file) == 'FileSystem.cs':
+
+              patched = re.sub(r'\busing\s+System\.Drawing\.(?:Imaging|Drawing2D|Text)\s*;', 'using OpenBveApi.GdiShim;', patched)
+              patched = re.sub(r'\bSystem\.Drawing\.Imaging\.(BitmapData|ImageLockMode|PixelFormat|ImageFormat)\b', r'OpenBveApi.GdiShim.\1', patched)
+              patched = re.sub(r'\bSystem\.Drawing\.Drawing2D\.(SmoothingMode|InterpolationMode)\b', r'OpenBveApi.GdiShim.\1', patched)
+              patched = re.sub(r'\bSystem\.Drawing\.Text\.TextRenderingHint\b', 'OpenBveApi.GdiShim.TextRenderingHint', patched)
+              patched = re.sub(r'\bSystem\.Drawing\.(Font|FontFamily|FontStyle|GraphicsUnit|StringFormat|StringFormatFlags|StringAlignment|Bitmap|Image|Graphics|Brush|SolidBrush|Brushes|Pen|Pens)\b', r'OpenBveApi.GdiShim.\1', patched)
+              patched = re.sub(r'(?<!GdiShim\.)\bPixelFormat\.(Format\w+|Undefined|DontCare|Canonical|Extended|Gdi|Alpha|PAlpha|Indexed|Max)\b', r'OpenBveApi.GdiShim.PixelFormat.\1', patched)
+              patched = re.sub(r'(?<!GdiShim\.)\bImageFormat\.(Png|Bmp|Jpeg|Gif|Tiff|MemoryBmp)\b', r'OpenBveApi.GdiShim.ImageFormat.\1', patched)
+
+              if re.search(r'\busing\s+System\.Drawing\s*;', patched) and 'OpenBveApi.GdiShim.Font' not in patched:
+                  patched = re.sub(r'(\busing\s+System\.Drawing\s*;)', r'\1\n' + gdi_aliases, patched, count=1)
+
+              if bname == 'FileSystem.cs':
                   patched = patched.replace('SpecialFolder.CommonApplicationData', 'SpecialFolder.Personal')
               if patched != orig:
                   print(f"Patched Android compatibility in: {cs_file}")

@@ -78,56 +78,6 @@ jobs:
           '''
           open('app/CrashLogger.cs', 'w', encoding='utf-8').write(logger_cs)
 
-          sim = 'app/SimulationActivity.cs'
-          if os.path.exists(sim):
-              sc = open(sim, encoding='utf-8').read()
-              sc = re.sub(r'(?<![.\w])EGLConfig\b', 'Javax.Microedition.Khronos.Egl.EGLConfig', sc)
-              lines = sc.splitlines()
-              new_lines = []
-              in_oncreate = False
-              method_indent = ""
-              body_indent = None
-              prev_sig = "{"
-
-              for idx, line in enumerate(lines, 1):
-                  stripped = line.strip()
-                  indent = line[:len(line) - len(line.lstrip())]
-
-                  if not in_oncreate and re.search(r'\bOnCreate\s*\(', line):
-                      in_oncreate = True
-                      method_indent = indent
-                      new_lines.append(line)
-                      continue
-
-                  if in_oncreate:
-                      if stripped == "{" and indent == method_indent:
-                          new_lines.append(line)
-                          prev_sig = "{"
-                          continue
-                      if stripped == "}" and indent == method_indent:
-                          in_oncreate = False
-                          new_lines.append(line)
-                          continue
-
-                      if body_indent is None and stripped and not stripped.startswith("//"):
-                          body_indent = indent
-
-                      if (body_indent is not None and indent == body_indent and stripped
-                          and not stripped.startswith(("//", "/*", "*", "{", "}", "else", "catch", "finally"))
-                          and prev_sig.endswith((";", "{", "}"))):
-                          safe_txt = stripped.replace('\\', '\\\\').replace('"', "'")[:60]
-                          new_lines.append(f'{indent}OpenBveAndroid.CrashLogger.Log("L{idx}: {safe_txt}");')
-
-                      if stripped and not stripped.startswith("//"):
-                          prev_sig = stripped
-
-                  new_lines.append(line)
-
-              sc = '\n'.join(new_lines) + '\n'
-              sc = re.sub(r'(OnSurfaceCreated\s*\([^)]*\)\s*\{)', r'\1\n                OpenBveAndroid.CrashLogger.Log("GL.OnSurfaceCreated");', sc)
-              sc = re.sub(r'(OnSurfaceChanged\s*\([^)]*\)\s*\{)', r'\1\n                OpenBveAndroid.CrashLogger.Log("GL.OnSurfaceChanged");', sc)
-              open(sim, 'w', encoding='utf-8').write(sc)
-
           ma = 'app/MainActivity.cs'
           if os.path.exists(ma):
               mc = open(ma, encoding='utf-8').read()
@@ -210,6 +160,293 @@ jobs:
           SLN_FILE=$(find src-openbve -name "OpenBVE.sln" | head -n 1)
           mono /tmp/nuget.exe restore "$SLN_FILE" -ConfigFile /tmp/NuGet.Config -PackagesDirectory src-openbve/packages -NonInteractive
 
+      - name: Buat OpenBveEngineBridge & Cek Kecocokan API
+        run: |
+          python3 - << 'EOF'
+          import os, re
+
+          host_src = open('src-openbve/source/OpenBveApi/Hosts/HostInterface.cs', encoding='utf-8').read()
+          abs_methods = []
+          for m in re.finditer(r'public\s+abstract\s+([\w<>\[\],\.\?\s]+?)\s+(\w+)\s*\(([^)]*)\)\s*;', host_src):
+              ret_type, name, params = m.group(1).strip(), m.group(2).strip(), m.group(3).strip()
+              out_inits = []
+              if params:
+                  for p in params.split(','):
+                      p = p.strip()
+                      if p.startswith('out '):
+                          parts = p.split()
+                          pname = parts[-1]
+                          out_inits.append(f"{pname} = default!;")
+              body = " ".join(out_inits)
+              if ret_type != "void":
+                  body += " return default!;"
+              abs_methods.append(f"        public override {ret_type} {name}({params}) {{ {body} }}")
+
+          host_overrides = "\n".join(abs_methods)
+
+          bridge_cs = f'''using System;
+          using System.Collections.Generic;
+          using System.IO;
+          using System.Linq;
+          using System.Reflection;
+          using System.Runtime.InteropServices;
+          using System.Text;
+          using Android.Opengl;
+          using OpenBveApi;
+          using OpenBveApi.FileSystem;
+          using OpenBveApi.Hosts;
+          using OpenBveApi.Objects;
+          using OpenBveApi.Routes;
+          using OpenBveApi.Sounds;
+          using OpenBveApi.Textures;
+          using OpenTK;
+          using OpenTK.Graphics;
+          using OpenTK.Graphics.OpenGL;
+          using LibRender2;
+          using RouteManager2;
+          using TrainManager;
+
+          namespace OpenBveAndroid
+          {{
+              public static class OpenBveEngineBridge
+              {{
+                  public static bool IsReady {{ get; private set; }}
+                  private static IGraphicsContext? glContext;
+                  private static AndroidHost? host;
+                  private static AndroidRenderer? renderer;
+                  private static CurrentRoute? currentRoute;
+                  private static readonly List<TextureInterface> texPlugins = new();
+                  private static readonly List<ObjectInterface> objPlugins = new();
+                  private static readonly List<SoundInterface> sndPlugins = new();
+                  private static readonly List<RouteInterface> routePlugins = new();
+
+                  [DllImport("libGL.so", EntryPoint = "gl4es_GetProcAddress")]
+                  private static extern IntPtr Gl4esGetProcAddress(string name);
+
+                  public static void InitOpenGlContext()
+                  {{
+                      if (glContext != null) return;
+                      Toolkit.Init(new ToolkitOptions {{ Backend = PlatformBackend.PreferNative }});
+                      var eglCtx = EGL14.EglGetCurrentContext();
+                      var handle = new ContextHandle(eglCtx != null ? eglCtx.Handle : new IntPtr(1));
+                      glContext = new GraphicsContext(handle, name =>
+                      {{
+                          IntPtr p = Gl4esGetProcAddress(name);
+                          return p != IntPtr.Zero ? p : EGL14.EglGetProcAddress(name);
+                      }}, () => handle);
+                      glContext.MakeCurrent(null);
+                      glContext.LoadAll();
+
+                      string glVer = GL.GetString(StringName.Version) ?? "unknown";
+                      string glRen = GL.GetString(StringName.Renderer) ?? "unknown";
+                      CrashLogger.Log($"GL4ES Active -> Renderer: {{glRen}} | Version: {{glVer}}");
+                  }}
+
+                  public static void LoadRouteAndTrain(string dataFolder, string routePath, string trainPath, int viewDist, Encoding encoding, Action<string> onProgress)
+                  {{
+                      IsReady = false;
+                      var fs = FileSystem.FromCommandLineArgs(new string[0], null);
+                      fs.DataFolder = dataFolder;
+
+                      host = new AndroidHost(texPlugins, objPlugins, sndPlugins);
+                      renderer = new AndroidRenderer(host, fs);
+                      host.Renderer = renderer;
+                      renderer.OptionViewingDistance = viewDist;
+                      renderer.Initialize();
+
+                      onProgress("3/4 Memuat plugin OpenBVE...");
+                      LoadPlugins(host, fs);
+
+                      onProgress("4/4 Memuat rute & objek 3D...");
+                      currentRoute = new CurrentRoute(renderer);
+                      object routeObj = currentRoute;
+                      var rPlugin = routePlugins.FirstOrDefault(p => p.CanLoadRoute(routePath));
+                      if (rPlugin == null)
+                          throw new Exception("Plugin rute tidak ditemukan untuk: " + Path.GetFileName(routePath));
+
+                      bool ok = rPlugin.LoadRoute(routePath, encoding, trainPath,
+                          Path.Combine(Path.GetDirectoryName(Path.GetDirectoryName(routePath)!) ?? "", "Object"),
+                          Path.Combine(Path.GetDirectoryName(Path.GetDirectoryName(routePath)!) ?? "", "Sound"),
+                          false, ref routeObj);
+
+                      if (!ok)
+                          throw new Exception("Gagal mem-parsing file rute: " + Path.GetFileName(routePath));
+
+                      renderer.Camera.AbsolutePosition = new OpenBveApi.Math.Vector3(0, 2.8, 0);
+                      renderer.Camera.AbsoluteDirection = new OpenBveApi.Math.Vector3(0, 0, 1);
+                      renderer.Camera.AbsoluteUp = new OpenBveApi.Math.Vector3(0, 1, 0);
+                      renderer.Camera.AbsoluteSide = new OpenBveApi.Math.Vector3(1, 0, 0);
+                      renderer.UpdateViewingDistances(viewDist);
+
+                      IsReady = true;
+                  }}
+
+                  private static void LoadPlugins(HostInterface h, FileSystem fs)
+                  {{
+                      texPlugins.Clear();
+                      objPlugins.Clear();
+                      sndPlugins.Clear();
+                      routePlugins.Clear();
+
+                      string[] pluginNames = new[]
+                      {{
+                          "Texture.BmpGifJpegPngTiff",
+                          "Texture.Dds",
+                          "Object.CsvB3d",
+                          "Object.DirectX",
+                          "Object.Animated",
+                          "Sound.RiffWave",
+                          "Route.CsvRw",
+                          "Route.Bve5"
+                      }};
+
+                      foreach (string asmName in pluginNames)
+                      {{
+                          try
+                          {{
+                              var asm = Assembly.Load(asmName);
+                              foreach (var t in asm.GetTypes().Where(t => !t.IsAbstract && t.IsPublic))
+                              {{
+                                  if (typeof(TextureInterface).IsAssignableFrom(t))
+                                  {{
+                                      var p = (TextureInterface)Activator.CreateInstance(t)!;
+                                      p.Load(h, fs);
+                                      texPlugins.Add(p);
+                                  }}
+                                  else if (typeof(ObjectInterface).IsAssignableFrom(t))
+                                  {{
+                                      var p = (ObjectInterface)Activator.CreateInstance(t)!;
+                                      p.Load(h, fs);
+                                      objPlugins.Add(p);
+                                  }}
+                                  else if (typeof(SoundInterface).IsAssignableFrom(t))
+                                  {{
+                                      var p = (SoundInterface)Activator.CreateInstance(t)!;
+                                      p.Load(h, fs);
+                                      sndPlugins.Add(p);
+                                  }}
+                                  else if (typeof(RouteInterface).IsAssignableFrom(t))
+                                  {{
+                                      var p = (RouteInterface)Activator.CreateInstance(t)!;
+                                      p.Load(h, fs);
+                                      routePlugins.Add(p);
+                                  }}
+                              }}
+                          }}
+                          catch (Exception ex)
+                          {{
+                              CrashLogger.Log($"Plugin {{asmName}} warning: {{ex.Message}}");
+                          }}
+                      }}
+                  }}
+
+                  public static void Resize(int w, int h)
+                  {{
+                      if (renderer == null) return;
+                      renderer.Screen.Width = w;
+                      renderer.Screen.Height = h;
+                      renderer.UpdateViewport(LibRender2.Viewports.ViewportMode.Scenery);
+                  }}
+
+                  public static void RenderFrame(double dt)
+                  {{
+                      if (!IsReady || renderer == null) return;
+                      GL.ClearColor(0.45f, 0.68f, 0.92f, 1.0f);
+                      GL.Clear(ClearBufferMask.ColorBufferBit | ClearBufferMask.DepthBufferBit);
+                      renderer.RenderScene(dt);
+                      GL.Flush();
+                  }}
+
+                  public static void HandleKey(string key)
+                  {{
+                      if (!IsReady || renderer == null) return;
+                      double step = 2.0;
+                      switch (key.ToLowerInvariant())
+                      {{
+                          case "z":
+                          case "w":
+                              renderer.Camera.AbsolutePosition += renderer.Camera.AbsoluteDirection * step;
+                              break;
+                          case "a":
+                          case "s":
+                              renderer.Camera.AbsolutePosition -= renderer.Camera.AbsoluteDirection * step;
+                              break;
+                      }}
+                  }}
+
+                  private class AndroidRenderer : BaseRenderer
+                  {{
+                      public AndroidRenderer(HostInterface h, FileSystem fs) : base(h, fs) {{ }}
+                      public override void RenderScene(double TimeElapsed)
+                      {{
+                          base.RenderScene(TimeElapsed);
+                      }}
+                  }}
+
+                  private class AndroidHost : HostInterface
+                  {{
+                      private readonly List<TextureInterface> textures;
+                      private readonly List<ObjectInterface> objects;
+                      private readonly List<SoundInterface> sounds;
+                      public AndroidRenderer? Renderer;
+
+                      public AndroidHost(List<TextureInterface> t, List<ObjectInterface> o, List<SoundInterface> s)
+                      {{
+                          textures = t;
+                          objects = o;
+                          sounds = s;
+                      }}
+
+                      public override bool LoadTexture(ref Texture Texture, OpenGlTextureWrapMode WrapMode)
+                      {{
+                          return Renderer != null && Renderer.TextureManager.LoadTexture(ref Texture, WrapMode, DateTime.Now, 0);
+                      }}
+
+                      public override bool LoadTexture(string Path, TextureParameters Parameters, out Texture Texture)
+                      {{
+                          Texture = null!;
+                          foreach (var p in textures)
+                          {{
+                              if (p.CanLoadTexture(Path) && p.LoadTexture(Path, out Texture))
+                              {{
+                                  if (Parameters != null && Texture != null)
+                                      Texture = Texture.ApplyParameters(Parameters);
+                                  return true;
+                              }}
+                          }}
+                          return false;
+                      }}
+
+                      public override bool LoadObject(string Path, Encoding Encoding, out UnifiedObject Object)
+                      {{
+                          Object = null!;
+                          foreach (var p in objects)
+                          {{
+                              if (p.CanLoadObject(Path) && p.LoadObject(Path, Encoding, out Object))
+                                  return true;
+                          }}
+                          return false;
+                      }}
+
+                      public override bool LoadSound(string Path, out Sound Sound)
+                      {{
+                          Sound = null!;
+                          foreach (var p in sounds)
+                          {{
+                              if (p.CanLoadSound(Path) && p.LoadSound(Path, out Sound))
+                                  return true;
+                          }}
+                          return false;
+                      }}
+
+          {host_overrides}
+                  }}
+              }}
+          }}
+          '''
+          open('app/OpenBveEngineBridge.cs', 'w', encoding='utf-8').write(bridge_cs)
+          EOF
+
       - name: Compile GL4ES, SDL2 & OpenAL (arm64-v8a)
         run: |
           mkdir -p app/Libs/arm64-v8a native-build
@@ -222,7 +459,6 @@ jobs:
           cmake -S gl4es -B build-gl4es -G Ninja -DCMAKE_TOOLCHAIN_FILE="$TOOLCHAIN" -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-26 -DNOX11=ON -DGLX_STUBS=ON -DEGL_WRAPPER=OFF -DDEFAULT_ES=2 -DSTATICLIB=OFF -DCMAKE_CXX_SCAN_FOR_MODULES=OFF -DCMAKE_POLICY_VERSION_MINIMUM=3.5
           cmake --build build-gl4es
           GL_SO=$(find gl4es build-gl4es -type f -name "libGL.so*" | head -n 1)
-          echo "Found gl4es shared library: $GL_SO"
           test -n "$GL_SO"
           cp -L "$GL_SO" "$OUT_LIBS/libGL.so"
           test -s "$OUT_LIBS/libGL.so"
@@ -273,7 +509,6 @@ jobs:
           AL_SO=$(find openal-soft build-openal -type f -name "libopenal.so*" | head -n 1)
           cp -L "$AL_SO" "$OUT_LIBS/libopenal.so"
           test -s "$OUT_LIBS/libopenal.so"
-          ls -lh "$OUT_LIBS"
 
       - name: Compile & Bungkus Jadi APK
         run: |

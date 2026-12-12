@@ -896,7 +896,7 @@ jobs:
                       private static string ResolvePath(string path)
                       {{
                           if (string.IsNullOrEmpty(path)) return path;
-                          string normalized = path.Replace('\\', System.IO.Path.DirectorySeparatorChar);
+                          string normalized = path.Replace((char)92, System.IO.Path.DirectorySeparatorChar);
                           if (File.Exists(normalized)) return normalized;
                           try
                           {{

@@ -473,6 +473,13 @@ jobs:
                   public static readonly ImageFormat MemoryBmp = new ImageFormat();
               }
 
+              public sealed class ImageAttributes : IDisposable
+              {
+                  public void SetColorKey(Color colorLow, Color colorHigh) { }
+                  public void ClearColorKey() { }
+                  public void Dispose() { }
+              }
+
               public class FrameDimension
               {
                   public Guid Guid { get; private set; }
@@ -949,12 +956,114 @@ jobs:
                   public void DrawRectangle(Pen pen, Rectangle rect) { }
                   public void DrawLine(Pen pen, float x1, float y1, float x2, float y2) { }
                   public void DrawLine(Pen pen, int x1, int y1, int x2, int y2) { }
-                  public void DrawImage(Image image, int x, int y) { }
-                  public void DrawImage(Image image, float x, float y) { }
-                  public void DrawImage(Image image, Rectangle destRect) { }
-                  public void DrawImage(Image image, RectangleF destRect) { }
-                  public void DrawImage(Image image, Rectangle destRect, Rectangle srcRect, GraphicsUnit srcUnit) { }
-                  public void DrawImage(Image image, Rectangle destRect, int srcX, int srcY, int srcWidth, int srcHeight, GraphicsUnit srcUnit) { }
+
+                  private void BlitBitmap(Image image, Rectangle destRect, int srcX, int srcY, int srcWidth, int srcHeight)
+                  {
+                      Bitmap src = image as Bitmap;
+                      if (src == null || destRect.Width <= 0 || destRect.Height <= 0 || srcWidth <= 0 || srcHeight <= 0)
+                          return;
+                      for (int dy = 0; dy < destRect.Height; dy++)
+                      {
+                          int py = destRect.Y + dy;
+                          if (py < 0 || py >= _target.Height) continue;
+                          int sy = srcY + (int)((long)dy * srcHeight / destRect.Height);
+                          if (sy < 0 || sy >= src.Height) continue;
+                          for (int dx = 0; dx < destRect.Width; dx++)
+                          {
+                              int px = destRect.X + dx;
+                              if (px < 0 || px >= _target.Width) continue;
+                              int sx = srcX + (int)((long)dx * srcWidth / destRect.Width);
+                              if (sx >= 0 && sx < src.Width)
+                                  _target.Pixels[py * _target.Width + px] = src.Pixels[sy * src.Width + sx];
+                          }
+                      }
+                  }
+
+                  public void DrawImage(Image image, int x, int y)
+                  {
+                      if (image != null) BlitBitmap(image, new Rectangle(x, y, image.Width, image.Height), 0, 0, image.Width, image.Height);
+                  }
+                  public void DrawImage(Image image, float x, float y)
+                  {
+                      DrawImage(image, (int)System.Math.Round(x), (int)System.Math.Round(y));
+                  }
+                  public void DrawImage(Image image, Point point)
+                  {
+                      DrawImage(image, point.X, point.Y);
+                  }
+                  public void DrawImage(Image image, PointF point)
+                  {
+                      DrawImage(image, point.X, point.Y);
+                  }
+                  public void DrawImage(Image image, int x, int y, int width, int height)
+                  {
+                      if (image != null) BlitBitmap(image, new Rectangle(x, y, width, height), 0, 0, image.Width, image.Height);
+                  }
+                  public void DrawImage(Image image, float x, float y, float width, float height)
+                  {
+                      DrawImage(image, (int)System.Math.Round(x), (int)System.Math.Round(y), (int)System.Math.Round(width), (int)System.Math.Round(height));
+                  }
+                  public void DrawImage(Image image, Rectangle destRect)
+                  {
+                      if (image != null) BlitBitmap(image, destRect, 0, 0, image.Width, image.Height);
+                  }
+                  public void DrawImage(Image image, RectangleF destRect)
+                  {
+                      DrawImage(image, Rectangle.Round(destRect));
+                  }
+                  public void DrawImage(Image image, int x, int y, Rectangle srcRect, GraphicsUnit srcUnit)
+                  {
+                      BlitBitmap(image, new Rectangle(x, y, srcRect.Width, srcRect.Height), srcRect.X, srcRect.Y, srcRect.Width, srcRect.Height);
+                  }
+                  public void DrawImage(Image image, float x, float y, RectangleF srcRect, GraphicsUnit srcUnit)
+                  {
+                      DrawImage(image, (int)System.Math.Round(x), (int)System.Math.Round(y), Rectangle.Round(srcRect), srcUnit);
+                  }
+                  public void DrawImage(Image image, Rectangle destRect, Rectangle srcRect, GraphicsUnit srcUnit)
+                  {
+                      BlitBitmap(image, destRect, srcRect.X, srcRect.Y, srcRect.Width, srcRect.Height);
+                  }
+                  public void DrawImage(Image image, RectangleF destRect, RectangleF srcRect, GraphicsUnit srcUnit)
+                  {
+                      DrawImage(image, Rectangle.Round(destRect), Rectangle.Round(srcRect), srcUnit);
+                  }
+                  public void DrawImage(Image image, Rectangle destRect, int srcX, int srcY, int srcWidth, int srcHeight, GraphicsUnit srcUnit)
+                  {
+                      BlitBitmap(image, destRect, srcX, srcY, srcWidth, srcHeight);
+                  }
+                  public void DrawImage(Image image, Rectangle destRect, float srcX, float srcY, float srcWidth, float srcHeight, GraphicsUnit srcUnit)
+                  {
+                      BlitBitmap(image, destRect, (int)System.Math.Round(srcX), (int)System.Math.Round(srcY), (int)System.Math.Round(srcWidth), (int)System.Math.Round(srcHeight));
+                  }
+                  public void DrawImage(Image image, Rectangle destRect, int srcX, int srcY, int srcWidth, int srcHeight, GraphicsUnit srcUnit, ImageAttributes imageAttr)
+                  {
+                      BlitBitmap(image, destRect, srcX, srcY, srcWidth, srcHeight);
+                  }
+                  public void DrawImage(Image image, Rectangle destRect, float srcX, float srcY, float srcWidth, float srcHeight, GraphicsUnit srcUnit, ImageAttributes imageAttr)
+                  {
+                      DrawImage(image, destRect, srcX, srcY, srcWidth, srcHeight, srcUnit);
+                  }
+                  public void DrawImage(Image image, Point[] destPoints)
+                  {
+                      if (destPoints != null && destPoints.Length >= 3 && image != null)
+                          BlitBitmap(image, new Rectangle(destPoints[0].X, destPoints[0].Y, destPoints[1].X - destPoints[0].X, destPoints[2].Y - destPoints[0].Y), 0, 0, image.Width, image.Height);
+                  }
+                  public void DrawImage(Image image, PointF[] destPoints)
+                  {
+                      if (destPoints != null && destPoints.Length >= 3 && image != null)
+                          BlitBitmap(image, new Rectangle((int)destPoints[0].X, (int)destPoints[0].Y, (int)(destPoints[1].X - destPoints[0].X), (int)(destPoints[2].Y - destPoints[0].Y)), 0, 0, image.Width, image.Height);
+                  }
+                  public void DrawImage(Image image, Point[] destPoints, Rectangle srcRect, GraphicsUnit srcUnit)
+                  {
+                      if (destPoints != null && destPoints.Length >= 3)
+                          BlitBitmap(image, new Rectangle(destPoints[0].X, destPoints[0].Y, destPoints[1].X - destPoints[0].X, destPoints[2].Y - destPoints[0].Y), srcRect.X, srcRect.Y, srcRect.Width, srcRect.Height);
+                  }
+                  public void DrawImage(Image image, PointF[] destPoints, RectangleF srcRect, GraphicsUnit srcUnit)
+                  {
+                      if (destPoints != null && destPoints.Length >= 3)
+                          BlitBitmap(image, new Rectangle((int)destPoints[0].X, (int)destPoints[0].Y, (int)(destPoints[1].X - destPoints[0].X), (int)(destPoints[2].Y - destPoints[0].Y)), (int)srcRect.X, (int)srcRect.Y, (int)srcRect.Width, (int)srcRect.Height);
+                  }
+
                   public void Flush() { }
                   public void Dispose() { }
               }
@@ -975,7 +1084,7 @@ jobs:
               'StringFormat', 'StringFormatFlags', 'StringAlignment', 'StringTrimming',
               'Bitmap', 'Image', 'Graphics', 'Brush', 'SolidBrush', 'Brushes',
               'Pen', 'Pens', 'BitmapData', 'ImageLockMode', 'RotateFlipType',
-              'FrameDimension', 'ColorPalette', 'TextRenderingHint',
+              'FrameDimension', 'ColorPalette', 'ImageAttributes', 'TextRenderingHint',
               'SmoothingMode', 'InterpolationMode'
           ]
 
@@ -1055,7 +1164,7 @@ jobs:
               patched = re.sub(r'\b(?:OpenTK\.)?DisplayIndex\b', 'int', patched)
 
               patched = re.sub(r'\busing\s+System\.Drawing\.(?:Imaging|Drawing2D|Text)\s*;', 'using OpenBveApi.GdiShim;', patched)
-              patched = re.sub(r'\bSystem\.Drawing\.Imaging\.(BitmapData|ImageLockMode|PixelFormat|ImageFormat|FrameDimension|ColorPalette)\b', r'OpenBveApi.GdiShim.\1', patched)
+              patched = re.sub(r'\bSystem\.Drawing\.Imaging\.(BitmapData|ImageLockMode|PixelFormat|ImageFormat|FrameDimension|ColorPalette|ImageAttributes)\b', r'OpenBveApi.GdiShim.\1', patched)
               patched = re.sub(r'\bSystem\.Drawing\.Drawing2D\.(SmoothingMode|InterpolationMode)\b', r'OpenBveApi.GdiShim.\1', patched)
               patched = re.sub(r'\bSystem\.Drawing\.Text\.TextRenderingHint\b', 'OpenBveApi.GdiShim.TextRenderingHint', patched)
               patched = re.sub(r'\bSystem\.Drawing\.(Font|FontFamily|FontStyle|GraphicsUnit|StringFormat|StringFormatFlags|StringAlignment|StringTrimming|Bitmap|Image|Graphics|Brush|SolidBrush|Brushes|Pen|Pens|RotateFlipType)\b', r'OpenBveApi.GdiShim.\1', patched)
@@ -1063,6 +1172,17 @@ jobs:
               patched = re.sub(r'(?<!GdiShim\.)\bImageFormat\.(Png|Bmp|Jpeg|Gif|Tiff|MemoryBmp)\b', r'OpenBveApi.GdiShim.ImageFormat.\1', patched)
               patched = re.sub(r'(?<!GdiShim\.)\bRotateFlipType\.(Rotate\w+)\b', r'OpenBveApi.GdiShim.RotateFlipType.\1', patched)
               patched = re.sub(r'(?<!GdiShim\.)\bFrameDimension\.(Time|Resolution|Page)\b', r'OpenBveApi.GdiShim.FrameDimension.\1', patched)
+
+              # Hapus duplikat using OpenBveApi.GdiShim; agar bebas warning CS0105
+              seen_shim_using = False
+              dedup_lines = []
+              for line in patched.splitlines(True):
+                  if re.match(r'^\s*using\s+OpenBveApi\.GdiShim\s*;\s*$', line):
+                      if seen_shim_using:
+                          continue
+                      seen_shim_using = True
+                  dedup_lines.append(line)
+              patched = ''.join(dedup_lines)
 
               if re.search(r'\busing\s+System\.Drawing\s*;', patched) and 'OpenBveApi.GdiShim.Font' not in patched:
                   needed_aliases = [

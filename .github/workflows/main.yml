@@ -1742,12 +1742,20 @@ jobs:
                       if not re.search(rf'\busing\s+{aname}\s*=', patched)
                   ]
                   if needed_aliases:
-                      patched = re.sub(r'(\busing\s+System\.Drawing\s*;)', r'\1\n' + '\n'.join(needed_aliases), patched, count=1)
+                      patched = re.sub(r'(\busing\s+System\.Drawing\.?\s*;)', r'\1\n' + '\n'.join(needed_aliases), patched, count=1)
 
               if bname == 'FileSystem.cs':
                   patched = patched.replace('SpecialFolder.CommonApplicationData', 'SpecialFolder.Personal')
               if patched != orig:
                   open(cs_file, 'w', encoding='utf-8').write(patched)
+
+          for sh_file in glob.glob('app/Assets/Data/Shaders/**/*', recursive=True) + glob.glob('src-openbve/**/Shaders/**/*', recursive=True):
+              if os.path.isfile(sh_file):
+                  stxt = open(sh_file, encoding='utf-8', errors='ignore').read()
+                  stxt_new = re.sub(r'^\s*#version\s+\d+(?:\s+core)?\s*$', '#version 120', stxt, flags=re.MULTILINE)
+                  if stxt_new != stxt:
+                      open(sh_file, 'w', encoding='utf-8').write(stxt_new)
+                      print(f"Normalized GLSL version to 120 in: {sh_file}")
 
           def find_matching_delim(s, open_idx, open_ch, close_ch):
               depth = 0
@@ -1812,6 +1820,18 @@ jobs:
                   code = code[:open_brace + 1] + wrapped + code[close_brace:]
                   pos = open_brace + 1 + len(wrapped) + 1
               return code
+
+          for sh_cs in glob.glob('src-openbve/source/LibRender2/**/Shader.cs', recursive=True):
+              shsrc = open(sh_cs, encoding='utf-8', errors='ignore').read()
+              shsrc_new = wrap_ctor_bodies(shsrc, 'Shader')
+              shsrc_new = re.sub(
+                  r'(public\s+(?:virtual\s+|override\s+)?void\s+(?:Activate|Deactivate|SetCurrentProjectionMatrix|SetCurrentModelViewMatrix|SetCurrentTextureMatrix|SetMaterialAmbient|SetMaterialDiffuse|SetMaterialSpecular|SetMaterialEmission|SetMaterialShininess|SetIsLight|SetLightPosition|SetLightAmbient|SetLightDiffuse|SetLightSpecular|SetLightModel|SetTexture|SetBrightness|SetOpacity|SetFog)\s*\([^)]*\)\s*\{)',
+                  r'\1\n            if (this.Handle <= 0) return;',
+                  shsrc_new
+              )
+              if shsrc_new != shsrc:
+                  open(sh_cs, 'w', encoding='utf-8').write(shsrc_new)
+                  print(f"Patched null/handle-safe Shader methods into: {sh_cs}")
 
           br_files = glob.glob('src-openbve/source/LibRender2/**/BaseRenderer.cs', recursive=True)
           br_text = open(br_files[0], encoding='utf-8', errors='ignore').read() if br_files else ""
@@ -1893,9 +1913,10 @@ jobs:
                   bsrc,
                   count=1
               )
+              bsrc_new = re.sub(r'\bDefaultShader\.', 'DefaultShader?.', bsrc_new)
               if bsrc_new != bsrc:
                   open(br_cs, 'w', encoding='utf-8').write(bsrc_new)
-                  print(f"Patched Fonts initialization into: {br_cs}")
+                  print(f"Patched Fonts initialization & null-safe DefaultShader into: {br_cs}")
 
           for csproj in glob.glob('src-openbve/source/Plugins/**/*.csproj', recursive=True):
               txt = open(csproj, encoding='utf-8').read()
@@ -1927,12 +1948,12 @@ jobs:
 
       - name: Buat OpenBveEngineBridge via Reflection & Cek API
         run: |
-          dotnet build src-openbve/source/OpenBveApi/OpenBveApi.csproj -c Release -p:CheckEolWorkloads=false
-          dotnet build src-openbve/source/LibRender2/LibRender2.csproj -c Release -p:CheckEolWorkloads=false
-          dotnet build src-openbve/source/RouteManager2/RouteManager2.csproj -c Release -p:CheckEolWorkloads=false
+          dotnet build src-openbve/source/OpenBveApi/OpenBveApi.csproj -c Release -p:DebugType=embedded -p:CheckEolWorkloads=false
+          dotnet build src-openbve/source/LibRender2/LibRender2.csproj -c Release -p:DebugType=embedded -p:CheckEolWorkloads=false
+          dotnet build src-openbve/source/RouteManager2/RouteManager2.csproj -c Release -p:DebugType=embedded -p:CheckEolWorkloads=false
           for proj in $(find src-openbve/source/Plugins -name "*.csproj" ! -name "*OggVorbis*"); do
             echo "Building plugin: $proj"
-            dotnet build "$proj" -c Release -p:CheckEolWorkloads=false || true
+            dotnet build "$proj" -c Release -p:DebugType=embedded -p:CheckEolWorkloads=false || true
           done
 
           mkdir -p /tmp/gen_bridge
@@ -2245,21 +2266,53 @@ jobs:
                   return sb.ToString();
               }
 
-              static string BuildMemberCreatorCode(Type targetType, string memberLabel)
+              static bool CanConstructType(Type t)
               {
-                  var ctor = targetType.GetConstructors(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)
+                  if (t.IsAbstract || t.IsInterface || t.IsArray || t.IsValueType || t == typeof(string) || typeof(Delegate).IsAssignableFrom(t))
+                      return false;
+                  string ns = t.Namespace ?? "";
+                  if (!ns.StartsWith("OpenBve") && !ns.StartsWith("LibRender2") && !ns.StartsWith("RouteManager2") && !ns.StartsWith("System.Collections"))
+                      return false;
+                  if (t.Name is "Texture" or "Shader" or "BaseRenderer" or "HostInterface" or "BaseOptions" or "FileSystem" or "CurrentRoute" or "UnifiedObject" or "Sound")
+                      return false;
+                  return true;
+              }
+
+              static string BuildMemberCreatorCode(Type targetType, string renExpr, string routeExpr)
+              {
+                  if (!CanConstructType(targetType)) return "";
+                  var ctors = targetType.GetConstructors(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)
                       .OrderBy(c => c.GetParameters().Length)
-                      .FirstOrDefault();
-                  if (ctor == null) return "";
+                      .ToList();
+                  if (ctors.Count == 0) return "";
+
+                  ConstructorInfo? chosen = null;
+                  foreach (var c in ctors)
+                  {
+                      bool ok = true;
+                      foreach (var p in c.GetParameters())
+                      {
+                          string tn = p.ParameterType.Name;
+                          if (tn is "HostInterface" or "BaseRenderer" or "BaseOptions" or "FileSystem" or "CurrentRoute" ||
+                              p.ParameterType == typeof(string) || p.ParameterType == typeof(bool) ||
+                              p.ParameterType.IsValueType || p.HasDefaultValue)
+                              continue;
+                          ok = false;
+                          break;
+                      }
+                      if (ok) { chosen = c; break; }
+                  }
+                  if (chosen == null) return "";
 
                   var args = new List<string>();
-                  foreach (var p in ctor.GetParameters())
+                  foreach (var p in chosen.GetParameters())
                   {
                       string tn = p.ParameterType.Name;
                       if (tn == "HostInterface") args.Add("h");
-                      else if (tn == "BaseRenderer") args.Add("this");
+                      else if (tn == "BaseRenderer") args.Add(renExpr);
                       else if (tn == "BaseOptions") args.Add("opts");
                       else if (tn == "FileSystem") args.Add("fs");
+                      else if (tn == "CurrentRoute") args.Add(routeExpr);
                       else if (p.ParameterType == typeof(string)) args.Add("\"SansSerif\"");
                       else if (p.ParameterType == typeof(bool)) args.Add("false");
                       else if (p.ParameterType.IsValueType) args.Add($"System.Activator.CreateInstance(typeof({FormatType(p.ParameterType)}))");
@@ -2268,54 +2321,44 @@ jobs:
                   return $"System.Activator.CreateInstance(typeof({FormatType(targetType)}), System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance, null, new object?[] {{ {string.Join(", ", args)} }}, null)";
               }
 
-              static string BuildRendererFieldInits(Type renType)
+              static string BuildAllNullMembersInit(Type targetType, string instanceExpr, string renExpr, string routeExpr)
               {
                   var sb = new StringBuilder();
                   const BindingFlags flags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance;
+                  var seenFields = new HashSet<string>();
 
-                  bool ShouldInitType(Type t) =>
-                      t.Name.Contains("Font", StringComparison.OrdinalIgnoreCase) ||
-                      t.Name == "Lighting" ||
-                      t.Name == "VisibleObjectLibrary";
-
-                  foreach (var f in renType.GetFields(flags))
+                  for (Type? cur = targetType; cur != null && cur != typeof(object); cur = cur.BaseType)
                   {
-                      if (f.IsLiteral) continue;
-                      Console.WriteLine($"[BaseRenderer field] {f.FieldType.FullName} {f.Name}");
-                      if (ShouldInitType(f.FieldType))
+                      foreach (var f in cur.GetFields(flags | BindingFlags.DeclaredOnly))
                       {
-                          string createExpr = BuildMemberCreatorCode(f.FieldType, f.Name);
+                          if (f.IsLiteral || f.IsInitOnly || f.Name.StartsWith("<")) continue;
+                          if (!seenFields.Add(f.Name)) continue;
+                          string createExpr = BuildMemberCreatorCode(f.FieldType, renExpr, routeExpr);
                           if (!string.IsNullOrEmpty(createExpr))
                           {
-                              string safeVar = "fld_" + new string(f.Name.Where(char.IsLetterOrDigit).ToArray());
+                              Console.WriteLine($"[{targetType.Name} auto-init field] {f.FieldType.Name} {f.Name}");
+                              string safeVar = "f_" + new string((cur.Name + "_" + f.Name).Where(char.IsLetterOrDigit).ToArray());
                               sb.AppendLine($"                try {{");
-                              sb.AppendLine($"                    var {safeVar} = typeof({FormatType(renType)}).GetField(\"{f.Name}\", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);");
-                              sb.AppendLine($"                    if ({safeVar} != null && {safeVar}.GetValue(this) == null)");
-                              sb.AppendLine($"                    {{");
-                              sb.AppendLine($"                        {safeVar}.SetValue(this, {createExpr});");
-                              sb.AppendLine($"                    }}");
-                              sb.AppendLine($"                }} catch (System.Exception ex_{safeVar}) {{ CrashLogger.Log(\"Init field {f.Name} warning: \" + ex_{safeVar}.Message); }}");
+                              sb.AppendLine($"                    var {safeVar} = typeof({FormatType(cur)}).GetField(\"{f.Name}\", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.DeclaredOnly);");
+                              sb.AppendLine($"                    if ({safeVar} != null && {safeVar}.GetValue({instanceExpr}) == null)");
+                              sb.AppendLine($"                        {safeVar}.SetValue({instanceExpr}, {createExpr});");
+                              sb.AppendLine($"                }} catch (System.Exception ex_{safeVar}) {{ CrashLogger.Log(\"Init {targetType.Name}.{f.Name} warning: \" + ex_{safeVar}.Message); }}");
                           }
                       }
-                  }
 
-                  foreach (var p in renType.GetProperties(flags))
-                  {
-                      if (!p.CanWrite || p.GetIndexParameters().Length > 0) continue;
-                      Console.WriteLine($"[BaseRenderer prop] {p.PropertyType.FullName} {p.Name}");
-                      if (ShouldInitType(p.PropertyType))
+                      foreach (var p in cur.GetProperties(flags | BindingFlags.DeclaredOnly))
                       {
-                          string createExpr = BuildMemberCreatorCode(p.PropertyType, p.Name);
+                          if (!p.CanWrite || p.GetIndexParameters().Length > 0) continue;
+                          string createExpr = BuildMemberCreatorCode(p.PropertyType, renExpr, routeExpr);
                           if (!string.IsNullOrEmpty(createExpr))
                           {
-                              string safeVar = "prop_" + new string(p.Name.Where(char.IsLetterOrDigit).ToArray());
+                              Console.WriteLine($"[{targetType.Name} auto-init prop] {p.PropertyType.Name} {p.Name}");
+                              string safeVar = "p_" + new string((cur.Name + "_" + p.Name).Where(char.IsLetterOrDigit).ToArray());
                               sb.AppendLine($"                try {{");
-                              sb.AppendLine($"                    var {safeVar} = typeof({FormatType(renType)}).GetProperty(\"{p.Name}\", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);");
-                              sb.AppendLine($"                    if ({safeVar} != null && {safeVar}.GetValue(this) == null)");
-                              sb.AppendLine($"                    {{");
-                              sb.AppendLine($"                        {safeVar}.SetValue(this, {createExpr});");
-                              sb.AppendLine($"                    }}");
-                              sb.AppendLine($"                }} catch (System.Exception ex_{safeVar}) {{ CrashLogger.Log(\"Init prop {p.Name} warning: \" + ex_{safeVar}.Message); }}");
+                              sb.AppendLine($"                    var {safeVar} = typeof({FormatType(cur)}).GetProperty(\"{p.Name}\", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.DeclaredOnly);");
+                              sb.AppendLine($"                    if ({safeVar} != null && {safeVar}.GetValue({instanceExpr}) == null)");
+                              sb.AppendLine($"                        {safeVar}.SetValue({instanceExpr}, {createExpr});");
+                              sb.AppendLine($"                }} catch (System.Exception ex_{safeVar}) {{ CrashLogger.Log(\"Init {targetType.Name}.{p.Name} warning: \" + ex_{safeVar}.Message); }}");
                           }
                       }
                   }
@@ -2354,7 +2397,7 @@ jobs:
                   return (string.Join("\n", preCalls), string.Join("\n", postCalls));
               }
 
-              static string BuildCurrentRouteFactory(Type routeType)
+              static string BuildCurrentRouteFactory(Type routeType, Type renType)
               {
                   var ctors = routeType.GetConstructors(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)
                       .OrderBy(c => c.GetParameters().Length)
@@ -2379,29 +2422,27 @@ jobs:
                       else args.Add("null!");
                   }
 
+                  string memberInits = BuildAllNullMembersInit(routeType, "cr", "ren", "cr");
+
+                  var attachRouteToRen = new StringBuilder();
+                  const BindingFlags flags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance;
+                  for (Type? cur = renType; cur != null && cur != typeof(object); cur = cur.BaseType)
+                  {
+                      foreach (var f in cur.GetFields(flags | BindingFlags.DeclaredOnly))
+                      {
+                          if (!f.IsLiteral && f.FieldType.IsAssignableFrom(routeType))
+                              attachRouteToRen.AppendLine($"                try {{ typeof({FormatType(cur)}).GetField(\"{f.Name}\", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.DeclaredOnly)?.SetValue(ren, cr); }} catch {{ }}");
+                      }
+                      foreach (var p in cur.GetProperties(flags | BindingFlags.DeclaredOnly))
+                      {
+                          if (p.CanWrite && p.PropertyType.IsAssignableFrom(routeType))
+                              attachRouteToRen.AppendLine($"                try {{ typeof({FormatType(cur)}).GetProperty(\"{p.Name}\", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.DeclaredOnly)?.SetValue(ren, cr); }} catch {{ }}");
+                      }
+                  }
+
                   return $@"var cr = new {FormatType(routeType)}({string.Join(", ", args)});
-                      try
-                      {{
-                          foreach (var prop in typeof({FormatType(routeType)}).GetProperties(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance))
-                          {{
-                              if (!prop.CanWrite || prop.GetIndexParameters().Length > 0) continue;
-                              if (prop.GetValue(cr) == null && !prop.PropertyType.IsValueType && prop.PropertyType != typeof(string))
-                              {{
-                                  var c0 = prop.PropertyType.GetConstructor(System.Type.EmptyTypes);
-                                  if (c0 != null) prop.SetValue(cr, c0.Invoke(null));
-                              }}
-                          }}
-                          foreach (var fld in typeof({FormatType(routeType)}).GetFields(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance))
-                          {{
-                              if (fld.IsInitOnly || fld.IsLiteral) continue;
-                              if (fld.GetValue(cr) == null && !fld.FieldType.IsValueType && fld.FieldType != typeof(string))
-                              {{
-                                  var c0 = fld.FieldType.GetConstructor(System.Type.EmptyTypes);
-                                  if (c0 != null) fld.SetValue(cr, c0.Invoke(null));
-                              }}
-                          }}
-                      }}
-                      catch {{ }}
+          {memberInits}
+          {attachRouteToRen}
                       return cr;";
               }
 
@@ -2576,9 +2617,9 @@ jobs:
                   string optsOverrides = GenerateOverrides(optsType, new HashSet<string>());
                   string optsDefaults = BuildOptionsDefaults(optsType);
                   string renOverrides = GenerateOverrides(renType, new HashSet<string>(), true);
-                  string renFieldInits = BuildRendererFieldInits(renType);
+                  string renFieldInits = BuildAllNullMembersInit(renType, "this", "this", "null!");
                   var (renPreInit, renPostInit) = BuildRendererInitCalls(renType, routeType);
-                  string routeFactory = BuildCurrentRouteFactory(routeType);
+                  string routeFactory = BuildCurrentRouteFactory(routeType, renType);
                   string renderBody = BuildRenderCall(renType);
                   string texCreatorBody = BuildTextureCreatorHelper(texType, apiAsm);
 

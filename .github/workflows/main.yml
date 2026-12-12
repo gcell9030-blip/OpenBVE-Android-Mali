@@ -191,8 +191,19 @@ jobs:
           for cs_file in glob.glob('src-openbve/source/**/*.cs', recursive=True):
               orig = open(cs_file, encoding='utf-8', errors='ignore').read()
               patched = strip_sync_names(orig)
+              patched = re.sub(
+                  r'\b(?:System\.Reflection\.)?Assembly\.GetEntryAssembly\s*\(\s*\)',
+                  '(System.Reflection.Assembly.GetEntryAssembly() ?? System.Reflection.Assembly.GetExecutingAssembly())',
+                  patched
+              )
+              if os.path.basename(cs_file) == 'FileSystem.cs':
+                  patched = re.sub(
+                      r'(string\s+assemblyFile\s*=[^;]+;)',
+                      r'\1 if (string.IsNullOrEmpty(assemblyFile)) { string _ab = System.Environment.GetFolderPath(System.Environment.SpecialFolder.Personal); System.IO.Directory.CreateDirectory(_ab); assemblyFile = System.IO.Path.Combine(_ab, "OpenBve.exe"); }',
+                      patched
+                  )
               if patched != orig:
-                  print(f"Patched named sync primitive in: {cs_file}")
+                  print(f"Patched Android compatibility in: {cs_file}")
                   open(cs_file, 'w', encoding='utf-8').write(patched)
 
           for csproj in glob.glob('src-openbve/source/Plugins/**/*.csproj', recursive=True):
@@ -576,9 +587,10 @@ jobs:
           cr_init = "currentRoute = new CurrentRoute(host, renderer);" if re.search(r'public\s+CurrentRoute\s*\(\s*HostInterface\s+\w+\s*,\s*BaseRenderer', cr_src) else "currentRoute = new CurrentRoute(renderer);"
 
           ren_src = find_class_src('BaseRenderer', 'LibRender2')
-          init_before = not bool(re.search(r'public\s+(?:virtual\s+)?void\s+Initialize\s*\(\s*CurrentRoute', ren_src))
-          pre_init = "renderer.Initialize();" if init_before else ""
-          post_init = "" if init_before else "renderer.Initialize(currentRoute);"
+          has_init_0 = bool(re.search(r'public\s+(?:virtual\s+)?void\s+Initialize\s*\(\s*\)', ren_src))
+          has_init_route = bool(re.search(r'public\s+(?:virtual\s+)?void\s+Initialize\s*\(\s*CurrentRoute', ren_src))
+          pre_init = "renderer.Initialize();" if has_init_0 else ""
+          post_init = "renderer.Initialize(currentRoute);" if has_init_route else ""
 
           def get_load_args(class_name):
               src = find_class_src(class_name, 'OpenBveApi')
@@ -705,8 +717,15 @@ jobs:
                   {{
                       IsReady = false;
                       host = new AndroidHost(texPlugins, objPlugins, sndPlugins);
+
+                      string appBase = System.Environment.GetFolderPath(System.Environment.SpecialFolder.Personal);
+                      string settingsDir = System.IO.Path.Combine(appBase, "Settings");
+                      Directory.CreateDirectory(settingsDir);
+                      Directory.CreateDirectory(System.IO.Path.Combine(appBase, "Data"));
+
                       {fs_init}
                       fs.DataFolder = dataFolder;
+                      fs.SettingsFolder = settingsDir;
 
                       options = new AndroidOptions();
                       {set_view_dist}
@@ -900,16 +919,30 @@ jobs:
                           if (File.Exists(normalized)) return normalized;
                           try
                           {{
-                              string? dir = System.IO.Path.GetDirectoryName(normalized);
-                              string file = System.IO.Path.GetFileName(normalized);
-                              if (!string.IsNullOrEmpty(dir) && Directory.Exists(dir))
+                              string[] parts = normalized.Split(System.IO.Path.DirectorySeparatorChar, StringSplitOptions.RemoveEmptyEntries);
+                              string current = normalized.StartsWith(System.IO.Path.DirectorySeparatorChar) ? "/" : "";
+                              for (int i = 0; i < parts.Length; i++)
                               {{
-                                  foreach (string f in Directory.EnumerateFiles(dir))
+                                  string seg = parts[i];
+                                  string next = System.IO.Path.Combine(current, seg);
+                                  if (File.Exists(next) || Directory.Exists(next))
                                   {{
-                                      if (string.Equals(System.IO.Path.GetFileName(f), file, StringComparison.OrdinalIgnoreCase))
-                                          return f;
+                                      current = next;
+                                      continue;
                                   }}
+                                  if (Directory.Exists(current))
+                                  {{
+                                      string? match = Directory.EnumerateFileSystemEntries(current)
+                                          .FirstOrDefault(e => string.Equals(System.IO.Path.GetFileName(e), seg, StringComparison.OrdinalIgnoreCase));
+                                      if (match != null)
+                                      {{
+                                          current = match;
+                                          continue;
+                                      }}
+                                  }}
+                                  return normalized;
                               }}
+                              if (File.Exists(current)) return current;
                           }}
                           catch {{ }}
                           return normalized;

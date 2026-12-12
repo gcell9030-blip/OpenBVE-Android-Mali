@@ -341,7 +341,7 @@ jobs:
           brushes_props = "\n".join(f"                  public static Brush {c} {{ get {{ return new SolidBrush(Color.{c}); }} }}" for c in all_named_colors)
           pens_props = "\n".join(f"                  public static Pen {c} {{ get {{ return new Pen(Color.{c}); }} }}" for c in all_named_colors)
 
-          gdi_shim_cs = f'''using System;
+          gdi_shim_cs = rf'''using System;
           using System.Collections.Generic;
           using System.Drawing;
           using System.IO;

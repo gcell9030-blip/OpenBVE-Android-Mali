@@ -268,6 +268,59 @@ jobs:
                   return sb.ToString();
               }
 
+              static string BuildRenderCall(Type renType)
+              {
+                  const BindingFlags flags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance;
+                  var visProp = renType.GetProperty("VisibleObjects", flags);
+                  var calls = new List<string>();
+
+                  if (visProp != null)
+                  {
+                      var visMethods = visProp.PropertyType.GetMethods(BindingFlags.Public | BindingFlags.Instance)
+                          .Where(m => !m.IsSpecialName && (m.Name.StartsWith("Render") || m.Name.StartsWith("Draw")))
+                          .ToList();
+
+                      foreach (var vm in visMethods)
+                          Console.WriteLine($"VisibleObjects method: {vm.Name}({string.Join(", ", vm.GetParameters().Select(p => p.ParameterType.Name))})");
+
+                      var validVis = visMethods
+                          .Where(m => m.GetParameters().All(p => !p.ParameterType.IsByRef && (p.ParameterType == typeof(double) || p.ParameterType == typeof(float) || p.ParameterType == typeof(bool) || p.HasDefaultValue)))
+                          .OrderBy(m => m.Name.Contains("Alpha") ? 1 : 0)
+                          .ToList();
+
+                      foreach (var vm in validVis)
+                      {
+                          var args = vm.GetParameters().Select(p =>
+                              p.ParameterType == typeof(double) ? "dt" :
+                              p.ParameterType == typeof(float) ? "(float)dt" :
+                              p.ParameterType == typeof(bool) ? "false" : "default!");
+                          calls.Add($"                VisibleObjects.{vm.Name}({string.Join(", ", args)});");
+                      }
+                  }
+
+                  if (calls.Count == 0)
+                  {
+                      var renMethods = renType.GetMethods(flags)
+                          .Where(m => !m.IsAbstract && !m.IsSpecialName && (m.Name.StartsWith("Render") || m.Name.StartsWith("Draw")))
+                          .Where(m => m.GetParameters().All(p => !p.ParameterType.IsByRef && (p.ParameterType == typeof(double) || p.ParameterType == typeof(float) || p.HasDefaultValue)))
+                          .ToList();
+
+                      foreach (var rm in renMethods)
+                          Console.WriteLine($"BaseRenderer method: {rm.Name}({string.Join(", ", rm.GetParameters().Select(p => p.ParameterType.Name))})");
+
+                      var chosen = renMethods.FirstOrDefault(m => m.Name == "RenderScene") ?? renMethods.FirstOrDefault();
+                      if (chosen != null)
+                      {
+                          var args = chosen.GetParameters().Select(p =>
+                              p.ParameterType == typeof(double) ? "dt" :
+                              p.ParameterType == typeof(float) ? "(float)dt" : "default!");
+                          calls.Add($"                {chosen.Name}({string.Join(", ", args)});");
+                      }
+                  }
+
+                  return string.Join("\n", calls);
+              }
+
               static void Main(string[] args)
               {
                   string ws = args[0];
@@ -292,6 +345,7 @@ jobs:
                   var renAsm = Assembly.LoadFrom(Path.Combine(binDir, "LibRender2.dll"));
 
                   var hostType = apiAsm.GetTypes().First(t => t.Name == "HostInterface");
+                  var optsType = apiAsm.GetTypes().First(t => t.Name == "BaseOptions");
                   var renType = renAsm.GetTypes().First(t => t.Name == "BaseRenderer");
 
                   var skipHost = new HashSet<string>
@@ -303,15 +357,32 @@ jobs:
                   };
 
                   string hostOverrides = GenerateOverrides(hostType, skipHost);
+                  string optsOverrides = GenerateOverrides(optsType, new HashSet<string>());
                   string renOverrides = GenerateOverrides(renType, new HashSet<string>());
+                  string renderBody = BuildRenderCall(renType);
+
+                  var optCtor = optsType.GetConstructors(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)
+                      .OrderBy(c => c.GetParameters().Length)
+                      .FirstOrDefault();
+                  string optBaseArgs = optCtor == null ? "" : string.Join(", ", optCtor.GetParameters().Select(_ => "default!"));
 
                   File.WriteAllText(Path.Combine(ws, "app", "AndroidOverrides.g.cs"), $@"#nullable enable
           namespace OpenBveAndroid
           {{
               public static partial class OpenBveEngineBridge
               {{
+                  private partial class AndroidOptions : global::OpenBveApi.BaseOptions
+                  {{
+                      public AndroidOptions() : base({optBaseArgs}) {{ }}
+          {optsOverrides}
+                  }}
+
                   private partial class AndroidRenderer
                   {{
+                      public void DoRender(double dt)
+                      {{
+          {renderBody}
+                      }}
           {renOverrides}
                   }}
 
@@ -427,7 +498,7 @@ jobs:
                   private static IntPtr libGlHandle;
                   private static IntPtr libEglHandle;
                   private static AndroidHost? host;
-                  private static BaseOptions? options;
+                  private static AndroidOptions? options;
                   private static AndroidRenderer? renderer;
                   private static CurrentRoute? currentRoute;
                   private static readonly List<TextureInterface> texPlugins = new();
@@ -497,7 +568,7 @@ jobs:
                       {fs_init}
                       fs.DataFolder = dataFolder;
 
-                      options = new BaseOptions();
+                      options = new AndroidOptions();
                       {set_view_dist}
 
                       renderer = new AndroidRenderer(host, options, fs);
@@ -605,8 +676,7 @@ jobs:
                       if (!IsReady || renderer == null) return;
                       GL.ClearColor(0.45f, 0.68f, 0.92f, 1.0f);
                       GL.Clear(ClearBufferMask.ColorBufferBit | ClearBufferMask.DepthBufferBit);
-                      renderer.VisibleObjects.RenderOpaqueFaces(dt);
-                      renderer.VisibleObjects.RenderAlphaFaces(dt);
+                      renderer.DoRender(dt);
                       GL.Flush();
                   }}
 

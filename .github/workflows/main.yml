@@ -165,11 +165,16 @@ jobs:
           python3 - << 'EOF'
           import glob, os, re
 
-          def find_file(pattern):
-              matches = glob.glob(pattern, recursive=True)
-              if not matches:
-                  raise FileNotFoundError(f"Could not find {pattern}")
-              return matches[0]
+          all_cs = glob.glob('src-openbve/source/**/*.cs', recursive=True)
+
+          def find_class_src(class_name, folder_hint=''):
+              for f in all_cs:
+                  if folder_hint and folder_hint not in f:
+                      continue
+                  txt = open(f, encoding='utf-8', errors='ignore').read()
+                  if re.search(rf'\bclass\s+{class_name}\b', txt):
+                      return f, txt
+              raise FileNotFoundError(f"Could not find class {class_name}")
 
           opentk_dlls = glob.glob('src-openbve/packages/**/OpenTK*.dll', recursive=True)
           csproj_path = 'app/OpenBveAndroid.csproj'
@@ -184,13 +189,12 @@ jobs:
               csproj_txt = csproj_txt.replace('</Project>', '  <ItemGroup>\n' + '\n'.join(refs) + '\n  </ItemGroup>\n</Project>')
               open(csproj_path, 'w', encoding='utf-8').write(csproj_txt)
 
-          host_file = find_file('src-openbve/source/**/HostInterface.cs')
-          fs_file = find_file('src-openbve/source/**/FileSystem.cs')
-          renderer_file = find_file('src-openbve/source/LibRender2/**/BaseRenderer.cs')
-          curr_route_file = find_file('src-openbve/source/RouteManager2/**/CurrentRoute.cs')
-          options_file = find_file('src-openbve/source/**/BaseOptions.cs')
+          _, host_src = find_class_src('HostInterface', 'OpenBveApi')
+          _, fs_src = find_class_src('FileSystem', 'OpenBveApi')
+          _, ren_src = find_class_src('BaseRenderer', 'LibRender2')
+          _, cr_src = find_class_src('CurrentRoute', 'RouteManager2')
+          _, opts_src = find_class_src('BaseOptions', 'OpenBveApi')
 
-          host_src = open(host_file, encoding='utf-8').read()
           host_ns = re.search(r'namespace\s+([\w.]+)', host_src).group(1)
           host_usings = re.findall(r'^using\s+[\w.]+;', host_src, flags=re.MULTILINE)
 
@@ -210,12 +214,10 @@ jobs:
               if ret_type != "void":
                   body += " return default!;"
               abs_methods.append(f"            public override {ret_type} {name}({params}) {{ {body} }}")
-
           host_overrides = "\n".join(abs_methods)
 
-          def get_plugin_load_args(iface_pattern):
-              f = find_file(iface_pattern)
-              src = open(f, encoding='utf-8').read()
+          def get_plugin_load_args(class_name):
+              _, src = find_class_src(class_name, 'OpenBveApi')
               m = re.search(r'public\s+(?:abstract|virtual)\s+void\s+Load\s*\(([^)]*)\)', src)
               if not m:
                   return "h, fs, opts"
@@ -224,7 +226,9 @@ jobs:
                   p = p.strip()
                   if not p:
                       continue
-                  ptype = p.split()[0]
+                  parts = p.split()
+                  prefix = "out " if parts[0] == "out" else ("ref " if parts[0] == "ref" else "")
+                  ptype = parts[1] if prefix else parts[0]
                   if 'HostInterface' in ptype:
                       args.append('h')
                   elif 'FileSystem' in ptype:
@@ -233,25 +237,30 @@ jobs:
                       args.append('opts')
                   elif ptype == 'object':
                       args.append('null!')
+                  elif ptype == 'bool':
+                      args.append('false')
                   else:
                       args.append('default!')
               return ", ".join(args)
 
-          tex_load_args = get_plugin_load_args('src-openbve/source/**/TextureInterface.cs')
-          obj_load_args = get_plugin_load_args('src-openbve/source/**/ObjectInterface.cs')
-          snd_load_args = get_plugin_load_args('src-openbve/source/**/SoundInterface.cs')
-          rte_load_args = get_plugin_load_args('src-openbve/source/**/RouteInterface.cs')
+          tex_load_args = get_plugin_load_args('TextureInterface')
+          obj_load_args = get_plugin_load_args('ObjectInterface')
+          snd_load_args = get_plugin_load_args('SoundInterface')
+          rte_load_args = get_plugin_load_args('RouteInterface')
+          print("Load args:", tex_load_args, "|", obj_load_args, "|", snd_load_args, "|", rte_load_args)
 
-          fs_src = open(fs_file, encoding='utf-8').read()
           if re.search(r'FromCommandLineArgs\s*\(\s*string\[\]\s+\w+\s*,\s*HostInterface', fs_src):
               fs_init = "var fs = FileSystem.FromCommandLineArgs(new string[0], host);"
           else:
               fs_init = "var fs = FileSystem.FromCommandLineArgs(new string[0]);"
 
-          opts_src = open(options_file, encoding='utf-8').read()
-          set_view_dist = "opts.ViewingDistance = viewDist;" if "ViewingDistance" in opts_src else ""
+          if "ViewingDistance" in opts_src:
+              set_view_dist = "options.ViewingDistance = viewDist;"
+          elif "OptionViewingDistance" in opts_src:
+              set_view_dist = "options.OptionViewingDistance = viewDist;"
+          else:
+              set_view_dist = ""
 
-          ren_src = open(renderer_file, encoding='utf-8').read()
           ren_abs = []
           for m in re.finditer(r'public\s+abstract\s+([\w<>\[\],\.\?\s]+?)\s+(\w+)\s*\(([^)]*)\)\s*;', ren_src):
               ret_type, name, params = m.group(1).strip(), m.group(2).strip(), m.group(3).strip()
@@ -259,11 +268,17 @@ jobs:
               ren_abs.append(f"            public override {ret_type} {name}({params}) {{{body} }}")
           ren_overrides = "\n".join(ren_abs)
 
-          cr_src = open(curr_route_file, encoding='utf-8').read()
           if re.search(r'public\s+CurrentRoute\s*\(\s*HostInterface\s+\w+\s*,\s*BaseRenderer', cr_src):
               cr_init = "currentRoute = new CurrentRoute(host, renderer);"
           else:
               cr_init = "currentRoute = new CurrentRoute(renderer);"
+
+          if re.search(r'public\s+(?:virtual\s+)?void\s+Initialize\s*\(\s*CurrentRoute', ren_src):
+              ren_init_call = "renderer.Initialize(currentRoute);"
+              init_before_route = False
+          else:
+              ren_init_call = "renderer.Initialize();"
+              init_before_route = True
 
           all_usings = sorted(set(host_usings + [
               "using System;",
@@ -285,12 +300,16 @@ jobs:
               "using OpenTK;",
               "using OpenTK.Graphics;",
               "using OpenTK.Graphics.OpenGL;",
+              "using OpenTK.Platform;",
               "using LibRender2;",
               "using LibRender2.Viewports;",
               "using RouteManager2;",
               "using TrainManager;",
           ]))
           usings_block = "\n".join(all_usings)
+
+          pre_route_init = ren_init_call if init_before_route else ""
+          post_route_init = "" if init_before_route else ren_init_call
 
           bridge_cs = f'''#nullable enable
           {usings_block}
@@ -302,6 +321,7 @@ jobs:
                   public static bool IsReady {{ get; private set; }}
                   private static IGraphicsContext? glContext;
                   private static IntPtr libGlHandle;
+                  private static IntPtr libEglHandle;
                   private static AndroidHost? host;
                   private static BaseOptions? options;
                   private static AndroidRenderer? renderer;
@@ -311,29 +331,54 @@ jobs:
                   private static readonly List<SoundInterface> sndPlugins = new();
                   private static readonly List<RouteInterface> routePlugins = new();
 
-                  [DllImport("libGL.so", EntryPoint = "gl4es_GetProcAddress")]
-                  private static extern IntPtr Gl4esGetProcAddress(string name);
-
-                  [DllImport("libEGL.so", EntryPoint = "eglGetProcAddress")]
-                  private static extern IntPtr EglGetProcAddress(string name);
+                  [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+                  private delegate IntPtr GetProcAddrDel(string name);
+                  private static GetProcAddrDel? gl4esGetProc;
+                  private static GetProcAddrDel? eglGetProc;
 
                   public static void InitOpenGlContext()
                   {{
                       if (glContext != null) return;
                       NativeLibrary.TryLoad("libGL.so", out libGlHandle);
+                      NativeLibrary.TryLoad("libEGL.so", out libEglHandle);
+
+                      if (libGlHandle != IntPtr.Zero &&
+                          (NativeLibrary.TryGetExport(libGlHandle, "gl4es_GetProcAddress", out IntPtr pGl4es) ||
+                           NativeLibrary.TryGetExport(libGlHandle, "glXGetProcAddress", out pGl4es)))
+                      {{
+                          gl4esGetProc = Marshal.GetDelegateForFunctionPointer<GetProcAddrDel>(pGl4es);
+                      }}
+                      if (libEglHandle != IntPtr.Zero &&
+                          NativeLibrary.TryGetExport(libEglHandle, "eglGetProcAddress", out IntPtr pEgl))
+                      {{
+                          eglGetProc = Marshal.GetDelegateForFunctionPointer<GetProcAddrDel>(pEgl);
+                      }}
+
                       try {{ Toolkit.Init(new ToolkitOptions {{ Backend = PlatformBackend.PreferNative }}); }} catch {{ }}
 
                       var eglCtx = EGL14.EglGetCurrentContext();
                       var handle = new ContextHandle(eglCtx != null ? eglCtx.Handle : new IntPtr(1));
                       glContext = new GraphicsContext(handle, name =>
                       {{
-                          IntPtr p = Gl4esGetProcAddress(name);
-                          if (p != IntPtr.Zero) return p;
+                          if (gl4esGetProc != null)
+                          {{
+                              IntPtr p = gl4esGetProc(name);
+                              if (p != IntPtr.Zero) return p;
+                          }}
                           if (libGlHandle != IntPtr.Zero && NativeLibrary.TryGetExport(libGlHandle, name, out IntPtr sym))
                               return sym;
-                          return EglGetProcAddress(name);
+                          return eglGetProc != null ? eglGetProc(name) : IntPtr.Zero;
                       }}, () => handle);
-                      glContext.MakeCurrent(null);
+
+                      try
+                      {{
+                          using var dummyWin = Utilities.CreateDummyWindowInfo();
+                          glContext.MakeCurrent(dummyWin);
+                      }}
+                      catch
+                      {{
+                          try {{ glContext.MakeCurrent(null); }} catch {{ }}
+                      }}
                       glContext.LoadAll();
 
                       string glVer = GL.GetString(StringName.Version) ?? "unknown";
@@ -353,7 +398,7 @@ jobs:
 
                       renderer = new AndroidRenderer(host, options, fs);
                       host.Renderer = renderer;
-                      renderer.Initialize();
+                      {pre_route_init}
 
                       onProgress("3/4 Memuat plugin OpenBVE...");
                       LoadPlugins(host, fs, options);
@@ -374,6 +419,7 @@ jobs:
                       if (!ok)
                           throw new Exception("Gagal mem-parsing file rute: " + System.IO.Path.GetFileName(routePath));
 
+                      {post_route_init}
                       renderer.Camera.AbsolutePosition = new OpenBveApi.Math.Vector3(0, 2.8, 0);
                       renderer.Camera.AbsoluteDirection = new OpenBveApi.Math.Vector3(0, 0, 1);
                       renderer.Camera.AbsoluteUp = new OpenBveApi.Math.Vector3(0, 1, 0);

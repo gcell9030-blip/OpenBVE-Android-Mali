@@ -970,30 +970,14 @@ jobs:
                       api_txt = api_txt.replace('</Project>', f'  <ItemGroup>\n    <Compile Include="{extra_cs}" />\n  </ItemGroup>\n</Project>')
               open(api_csproj, 'w', encoding='utf-8').write(api_txt)
 
-          gdi_aliases = r'''using Font = OpenBveApi.GdiShim.Font;
-          using FontFamily = OpenBveApi.GdiShim.FontFamily;
-          using FontStyle = OpenBveApi.GdiShim.FontStyle;
-          using GraphicsUnit = OpenBveApi.GdiShim.GraphicsUnit;
-          using StringFormat = OpenBveApi.GdiShim.StringFormat;
-          using StringFormatFlags = OpenBveApi.GdiShim.StringFormatFlags;
-          using StringAlignment = OpenBveApi.GdiShim.StringAlignment;
-          using StringTrimming = OpenBveApi.GdiShim.StringTrimming;
-          using Bitmap = OpenBveApi.GdiShim.Bitmap;
-          using Image = OpenBveApi.GdiShim.Image;
-          using Graphics = OpenBveApi.GdiShim.Graphics;
-          using Brush = OpenBveApi.GdiShim.Brush;
-          using SolidBrush = OpenBveApi.GdiShim.SolidBrush;
-          using Brushes = OpenBveApi.GdiShim.Brushes;
-          using Pen = OpenBveApi.GdiShim.Pen;
-          using Pens = OpenBveApi.GdiShim.Pens;
-          using BitmapData = OpenBveApi.GdiShim.BitmapData;
-          using ImageLockMode = OpenBveApi.GdiShim.ImageLockMode;
-          using RotateFlipType = OpenBveApi.GdiShim.RotateFlipType;
-          using FrameDimension = OpenBveApi.GdiShim.FrameDimension;
-          using ColorPalette = OpenBveApi.GdiShim.ColorPalette;
-          using TextRenderingHint = OpenBveApi.GdiShim.TextRenderingHint;
-          using SmoothingMode = OpenBveApi.GdiShim.SmoothingMode;
-          using InterpolationMode = OpenBveApi.GdiShim.InterpolationMode;'''
+          gdi_alias_names = [
+              'Font', 'FontFamily', 'FontStyle', 'GraphicsUnit',
+              'StringFormat', 'StringFormatFlags', 'StringAlignment', 'StringTrimming',
+              'Bitmap', 'Image', 'Graphics', 'Brush', 'SolidBrush', 'Brushes',
+              'Pen', 'Pens', 'BitmapData', 'ImageLockMode', 'RotateFlipType',
+              'FrameDimension', 'ColorPalette', 'TextRenderingHint',
+              'SmoothingMode', 'InterpolationMode'
+          ]
 
           def strip_sync_names(code):
               for cls in ('EventWaitHandle', 'Mutex'):
@@ -1081,7 +1065,13 @@ jobs:
               patched = re.sub(r'(?<!GdiShim\.)\bFrameDimension\.(Time|Resolution|Page)\b', r'OpenBveApi.GdiShim.FrameDimension.\1', patched)
 
               if re.search(r'\busing\s+System\.Drawing\s*;', patched) and 'OpenBveApi.GdiShim.Font' not in patched:
-                  patched = re.sub(r'(\busing\s+System\.Drawing\s*;)', r'\1\n' + gdi_aliases, patched, count=1)
+                  needed_aliases = [
+                      f'using {aname} = OpenBveApi.GdiShim.{aname};'
+                      for aname in gdi_alias_names
+                      if not re.search(rf'\busing\s+{aname}\s*=', patched)
+                  ]
+                  if needed_aliases:
+                      patched = re.sub(r'(\busing\s+System\.Drawing\s*;)', r'\1\n' + '\n'.join(needed_aliases), patched, count=1)
 
               if bname == 'FileSystem.cs':
                   patched = patched.replace('SpecialFolder.CommonApplicationData', 'SpecialFolder.Personal')

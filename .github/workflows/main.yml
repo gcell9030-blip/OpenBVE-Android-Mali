@@ -276,6 +276,14 @@ jobs:
 
           namespace OpenBveApi
           {
+              public class AndroidDisplayResolution
+              {
+                  public int Width => 1280;
+                  public int Height => 720;
+                  public float RefreshRate => 60.0f;
+                  public int BitsPerPixel => 32;
+              }
+
               public class AndroidDisplayDevice
               {
                   public static readonly AndroidDisplayDevice Default = new AndroidDisplayDevice();
@@ -286,8 +294,8 @@ jobs:
                   public int BitsPerPixel => 32;
                   public Rectangle Bounds => new Rectangle(0, 0, 1280, 720);
                   public bool IsPrimary => true;
-                  public object? SelectedResolution => null;
-                  public List<object> AvailableResolutions => new List<object>();
+                  public AndroidDisplayResolution SelectedResolution => new AndroidDisplayResolution();
+                  public List<AndroidDisplayResolution> AvailableResolutions => new List<AndroidDisplayResolution> { SelectedResolution };
                   public static AndroidDisplayDevice GetDisplay(object index) => Default;
                   public void ChangeResolution(int width, int height, int bitDepth, float refreshRate) { }
                   public void ChangeResolution(object resolution) { }
@@ -372,7 +380,9 @@ jobs:
                   patched
               )
               patched = re.sub(r'\b(?:OpenTK\.)?DisplayDevice\b', 'OpenBveApi.AndroidDisplayDevice', patched)
+              patched = re.sub(r'\b(?:OpenTK\.)?DisplayResolution\b', 'OpenBveApi.AndroidDisplayResolution', patched)
               patched = re.sub(r'\b(?:OpenTK\.)?DisplayIndex\.\w+\b', '0', patched)
+              patched = re.sub(r'\b(?:OpenTK\.)?DisplayIndex\b', 'int', patched)
               if os.path.basename(cs_file) == 'FileSystem.cs':
                   patched = patched.replace('SpecialFolder.CommonApplicationData', 'SpecialFolder.Personal')
               if patched != orig:

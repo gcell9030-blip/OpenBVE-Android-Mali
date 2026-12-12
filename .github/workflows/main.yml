@@ -1702,6 +1702,70 @@ jobs:
               if patched != orig:
                   open(cs_file, 'w', encoding='utf-8').write(patched)
 
+          def find_matching_delim(s, open_idx, open_ch, close_ch):
+              depth = 0
+              i = open_idx
+              in_str = False
+              in_char = False
+              escape = False
+              while i < len(s):
+                  ch = s[i]
+                  if escape:
+                      escape = False
+                  elif ch == '\\' and (in_str or in_char):
+                      escape = True
+                  elif ch == '"' and not in_char:
+                      in_str = not in_str
+                  elif ch == "'" and not in_str:
+                      in_char = not in_char
+                  elif not in_str and not in_char:
+                      if ch == open_ch:
+                          depth += 1
+                      elif ch == close_ch:
+                          depth -= 1
+                          if depth == 0:
+                              return i
+                  i += 1
+              return -1
+
+          def wrap_ctor_bodies(code, class_name):
+              pat = re.compile(rf'\b(?:public|internal|protected|private)\s+{class_name}\s*\(')
+              pos = 0
+              while True:
+                  m = pat.search(code, pos)
+                  if not m:
+                      break
+                  open_paren = code.find('(', m.start())
+                  close_paren = find_matching_delim(code, open_paren, '(', ')')
+                  if close_paren < 0:
+                      break
+                  idx = close_paren + 1
+                  while idx < len(code) and code[idx].isspace():
+                      idx += 1
+                  if idx < len(code) and code[idx] == ':':
+                      init_open = code.find('(', idx)
+                      if init_open >= 0:
+                          init_close = find_matching_delim(code, init_open, '(', ')')
+                          if init_close >= 0:
+                              idx = init_close + 1
+                  open_brace = code.find('{', idx)
+                  if open_brace < 0:
+                      break
+                  close_brace = find_matching_delim(code, open_brace, '{', '}')
+                  if close_brace < 0:
+                      break
+                  inner = code[open_brace + 1:close_brace]
+                  wrapped = (
+                      "\n            try\n            {"
+                      + inner
+                      + "\n            }\n            catch (System.Exception _ctorEx)\n            {\n"
+                      + f'                System.Console.WriteLine("{class_name} ctor warning: " + _ctorEx);\n'
+                      + "            }\n        "
+                  )
+                  code = code[:open_brace + 1] + wrapped + code[close_brace:]
+                  pos = open_brace + 1 + len(wrapped) + 1
+              return code
+
           br_files = glob.glob('src-openbve/source/LibRender2/**/BaseRenderer.cs', recursive=True)
           br_text = open(br_files[0], encoding='utf-8', errors='ignore').read() if br_files else ""
           m_host_fld = re.search(r'\b(?:protected|public|internal|private)\s+(?:readonly\s+)?(?:[\w.]+\.)?HostInterface\s+(\w+)\s*[;{=]', br_text)
@@ -1731,10 +1795,13 @@ jobs:
 
           for ogl_str_cs in glob.glob('src-openbve/source/LibRender2/**/OpenGlString.cs', recursive=True):
               ssrc = open(ogl_str_cs, encoding='utf-8', errors='ignore').read()
+              print("=== OpenGlString.cs (before patch) ===")
+              print(ssrc)
+              ssrc_new = wrap_ctor_bodies(ssrc, 'OpenGlString')
               ssrc_new = re.sub(
                   r'\b([Rr]enderer)\.Fonts\.(\w+)',
                   r'(\1?.Fonts != null ? \1.Fonts.\2 : null!)',
-                  ssrc
+                  ssrc_new
               )
               m_font_fld = re.search(r'\b(?:private|internal|protected|public)\s+(?:readonly\s+)?OpenGlFont\s+(\w+)\s*;', ssrc_new)
               m_ren_fld = re.search(r'\b(?:private|internal|protected|public)\s+(?:readonly\s+)?BaseRenderer\s+(\w+)\s*;', ssrc_new)
@@ -1752,7 +1819,7 @@ jobs:
                   )
               if ssrc_new != ssrc:
                   open(ogl_str_cs, 'w', encoding='utf-8').write(ssrc_new)
-                  print(f"Patched null-safe Fonts guard into: {ogl_str_cs}")
+                  print(f"Patched null-safe ctors & Draw guard into: {ogl_str_cs}")
 
           for br_cs in br_files:
               bsrc = open(br_cs, encoding='utf-8', errors='ignore').read()

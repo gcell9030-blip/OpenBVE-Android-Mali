@@ -221,12 +221,18 @@ jobs:
           git clone --depth 1 https://github.com/ptitSeb/gl4es.git
           cmake -S gl4es -B build-gl4es -G Ninja -DCMAKE_TOOLCHAIN_FILE="$TOOLCHAIN" -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-26 -DNOX11=ON -DGLX_STUBS=ON -DEGL_WRAPPER=OFF -DDEFAULT_ES=2 -DSTATICLIB=OFF -DCMAKE_CXX_SCAN_FOR_MODULES=OFF -DCMAKE_POLICY_VERSION_MINIMUM=3.5
           cmake --build build-gl4es
-          find build-gl4es -name "libGL.so" -exec cp {} "$OUT_LIBS/libGL.so" \;
+          GL_SO=$(find build-gl4es -type f -name "*.so*" | head -n 1)
+          echo "Found gl4es shared library: $GL_SO"
+          test -n "$GL_SO"
+          cp -L "$GL_SO" "$OUT_LIBS/libGL.so"
+          test -s "$OUT_LIBS/libGL.so"
 
           git clone --depth 1 --branch release-2.30.9 https://github.com/libsdl-org/SDL.git
           cmake -S SDL -B build-sdl2 -G Ninja -DCMAKE_TOOLCHAIN_FILE="$TOOLCHAIN" -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-26 -DSDL_STATIC=OFF -DCMAKE_CXX_SCAN_FOR_MODULES=OFF -DCMAKE_POLICY_VERSION_MINIMUM=3.5
           cmake --build build-sdl2
-          find build-sdl2 -name "libSDL2.so" -exec cp {} "$OUT_LIBS/libSDL2.so" \;
+          SDL_SO=$(find build-sdl2 -type f -name "libSDL2.so*" | head -n 1)
+          cp -L "$SDL_SO" "$OUT_LIBS/libSDL2.so"
+          test -s "$OUT_LIBS/libSDL2.so"
 
           mkdir -p /tmp/sdl-java-src /tmp/sdl-java-classes
           cp -r SDL/android-project/app/src/main/java/org /tmp/sdl-java-src/
@@ -264,7 +270,10 @@ jobs:
           git clone --depth 1 --branch 1.23.1 https://github.com/kcat/openal-soft.git
           cmake -S openal-soft -B build-openal -G Ninja -DCMAKE_TOOLCHAIN_FILE="$TOOLCHAIN" -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-26 -DLIBTYPE=SHARED -DALSOFT_UTILS=OFF -DALSOFT_EXAMPLES=OFF -DALSOFT_TESTS=OFF -DCMAKE_CXX_SCAN_FOR_MODULES=OFF -DCMAKE_POLICY_VERSION_MINIMUM=3.5
           cmake --build build-openal
-          find build-openal -name "libopenal.so" -exec cp {} "$OUT_LIBS/libopenal.so" \;
+          AL_SO=$(find build-openal -type f -name "libopenal.so*" | head -n 1)
+          cp -L "$AL_SO" "$OUT_LIBS/libopenal.so"
+          test -s "$OUT_LIBS/libopenal.so"
+          ls -lh "$OUT_LIBS"
 
       - name: Compile & Bungkus Jadi APK
         run: |

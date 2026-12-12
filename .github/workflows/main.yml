@@ -163,26 +163,80 @@ jobs:
       - name: Buat OpenBveEngineBridge & Cek Kecocokan API
         run: |
           python3 - << 'EOF'
-          import os, re
+          import glob, os, re
 
-          host_src = open('src-openbve/source/OpenBveApi/Hosts/HostInterface.cs', encoding='utf-8').read()
+          def find_file(pattern):
+              matches = glob.glob(pattern, recursive=True)
+              if not matches:
+                  raise FileNotFoundError(f"Could not find {pattern}")
+              return matches[0]
+
+          host_file = find_file('src-openbve/source/**/HostInterface.cs')
+          fs_file = find_file('src-openbve/source/**/FileSystem.cs')
+          renderer_file = find_file('src-openbve/source/LibRender2/**/BaseRenderer.cs')
+          route_iface_file = find_file('src-openbve/source/**/RouteInterface.cs')
+          curr_route_file = find_file('src-openbve/source/RouteManager2/**/CurrentRoute.cs')
+
+          print("Found files:", host_file, fs_file, renderer_file, route_iface_file, curr_route_file)
+
+          host_src = open(host_file, encoding='utf-8').read()
+          host_ns = re.search(r'namespace\s+([\w.]+)', host_src).group(1)
+
           abs_methods = []
           for m in re.finditer(r'public\s+abstract\s+([\w<>\[\],\.\?\s]+?)\s+(\w+)\s*\(([^)]*)\)\s*;', host_src):
               ret_type, name, params = m.group(1).strip(), m.group(2).strip(), m.group(3).strip()
+              if name in ('LoadTexture', 'LoadObject', 'LoadSound'):
+                  continue
               out_inits = []
               if params:
                   for p in params.split(','):
                       p = p.strip()
                       if p.startswith('out '):
-                          parts = p.split()
-                          pname = parts[-1]
+                          pname = p.split()[-1]
                           out_inits.append(f"{pname} = default!;")
               body = " ".join(out_inits)
               if ret_type != "void":
                   body += " return default!;"
-              abs_methods.append(f"        public override {ret_type} {name}({params}) {{ {body} }}")
+              abs_methods.append(f"            public override {ret_type} {name}({params}) {{ {body} }}")
 
           host_overrides = "\n".join(abs_methods)
+
+          fs_src = open(fs_file, encoding='utf-8').read()
+          if re.search(r'FromCommandLineArgs\s*\(\s*string\[\]\s+\w+\s*,\s*HostInterface', fs_src):
+              fs_init = "var fs = FileSystem.FromCommandLineArgs(new string[0], host);"
+          else:
+              fs_init = "var fs = FileSystem.FromCommandLineArgs(new string[0]);"
+
+          ren_src = open(renderer_file, encoding='utf-8').read()
+          if re.search(r'public\s+BaseRenderer\s*\(\s*HostInterface\s+\w+\s*,\s*FileSystem\s+\w+\s*,\s*BaseOptions', ren_src):
+              ren_ctor = "public AndroidRenderer(HostInterface h, FileSystem fs) : base(h, fs, new BaseOptions()) { }"
+          else:
+              ren_ctor = "public AndroidRenderer(HostInterface h, FileSystem fs) : base(h, fs) { }"
+
+          rs_m = re.search(r'public\s+(abstract|virtual)\s+void\s+RenderScene\s*\(([^)]*)\)', ren_src)
+          if rs_m:
+              rs_kind, rs_params = rs_m.group(1), rs_m.group(2).strip()
+              rs_args = ", ".join(p.strip().split()[-1] for p in rs_params.split(',') if p.strip())
+              if rs_kind == 'abstract':
+                  ren_render = f'''public override void RenderScene({rs_params})
+                      {{
+                          VisibleObjects.RenderOpaqueFaces(TimeElapsed);
+                          VisibleObjects.RenderAlphaFaces(TimeElapsed);
+                      }}'''
+              else:
+                  ren_render = f"public override void RenderScene({rs_params}) {{ base.RenderScene({rs_args}); }}"
+          else:
+              ren_render = "public override void RenderScene(double TimeElapsed) { }"
+
+          cr_src = open(curr_route_file, encoding='utf-8').read()
+          if re.search(r'public\s+CurrentRoute\s*\(\s*HostInterface\s+\w+\s*,\s*BaseRenderer', cr_src):
+              cr_init = "currentRoute = new CurrentRoute(host, renderer);"
+          else:
+              cr_init = "currentRoute = new CurrentRoute(renderer);"
+
+          ri_src = open(route_iface_file, encoding='utf-8').read()
+          lr_m = re.search(r'bool\s+LoadRoute\s*\(([^)]*)\)', ri_src)
+          print("LoadRoute signature:", lr_m.group(0) if lr_m else "not found")
 
           bridge_cs = f'''using System;
           using System.Collections.Generic;
@@ -194,7 +248,7 @@ jobs:
           using Android.Opengl;
           using OpenBveApi;
           using OpenBveApi.FileSystem;
-          using OpenBveApi.Hosts;
+          using {host_ns};
           using OpenBveApi.Objects;
           using OpenBveApi.Routes;
           using OpenBveApi.Sounds;
@@ -226,7 +280,6 @@ jobs:
                   public static void InitOpenGlContext()
                   {{
                       if (glContext != null) return;
-                      Toolkit.Init(new ToolkitOptions {{ Backend = PlatformBackend.PreferNative }});
                       var eglCtx = EGL14.EglGetCurrentContext();
                       var handle = new ContextHandle(eglCtx != null ? eglCtx.Handle : new IntPtr(1));
                       glContext = new GraphicsContext(handle, name =>
@@ -245,10 +298,10 @@ jobs:
                   public static void LoadRouteAndTrain(string dataFolder, string routePath, string trainPath, int viewDist, Encoding encoding, Action<string> onProgress)
                   {{
                       IsReady = false;
-                      var fs = FileSystem.FromCommandLineArgs(new string[0], null);
+                      host = new AndroidHost(texPlugins, objPlugins, sndPlugins);
+                      {fs_init}
                       fs.DataFolder = dataFolder;
 
-                      host = new AndroidHost(texPlugins, objPlugins, sndPlugins);
                       renderer = new AndroidRenderer(host, fs);
                       host.Renderer = renderer;
                       renderer.OptionViewingDistance = viewDist;
@@ -258,7 +311,7 @@ jobs:
                       LoadPlugins(host, fs);
 
                       onProgress("4/4 Memuat rute & objek 3D...");
-                      currentRoute = new CurrentRoute(renderer);
+                      {cr_init}
                       object routeObj = currentRoute;
                       var rPlugin = routePlugins.FirstOrDefault(p => p.CanLoadRoute(routePath));
                       if (rPlugin == null)
@@ -376,11 +429,8 @@ jobs:
 
                   private class AndroidRenderer : BaseRenderer
                   {{
-                      public AndroidRenderer(HostInterface h, FileSystem fs) : base(h, fs) {{ }}
-                      public override void RenderScene(double TimeElapsed)
-                      {{
-                          base.RenderScene(TimeElapsed);
-                      }}
+                      {ren_ctor}
+                      {ren_render}
                   }}
 
                   private class AndroidHost : HostInterface

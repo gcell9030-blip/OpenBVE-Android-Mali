@@ -128,7 +128,7 @@ jobs:
       - name: Setujui Lisensi Android SDK Bawaan
         run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
 
-      - name: Unduh Source Code OpenBVE & Restore NuGet Packages
+      - name: Unduh Source Code OpenBVE, Patch Android Compatibility & Restore NuGet
         run: |
           sudo apt-get update && sudo apt-get install -y mono-devel
           git clone --depth 1 https://github.com/leezer3/OpenBVE.git src-openbve
@@ -140,6 +140,61 @@ jobs:
           fi
           python3 - << 'EOF'
           import glob, os, re, urllib.request, xml.etree.ElementTree as ET
+
+          def strip_sync_names(code):
+              for cls in ('EventWaitHandle', 'Mutex'):
+                  pattern = re.compile(rf'\bnew\s+(?:System\.Threading\.)?{cls}\s*\(')
+                  pos = 0
+                  while True:
+                      m = pattern.search(code, pos)
+                      if not m:
+                          break
+                      start_args = m.end()
+                      depth = 1
+                      i = start_args
+                      in_str = False
+                      in_char = False
+                      escape = False
+                      arg_spans = []
+                      arg_start = start_args
+                      while i < len(code) and depth > 0:
+                          ch = code[i]
+                          if escape:
+                              escape = False
+                          elif ch == '\\' and (in_str or in_char):
+                              escape = True
+                          elif ch == '"' and not in_char:
+                              in_str = not in_str
+                          elif ch == "'" and not in_str:
+                              in_char = not in_char
+                          elif not in_str and not in_char:
+                              if ch == '(':
+                                  depth += 1
+                              elif ch == ')':
+                                  depth -= 1
+                                  if depth == 0:
+                                      arg_spans.append((arg_start, i))
+                                      break
+                              elif ch == ',' and depth == 1:
+                                  arg_spans.append((arg_start, i))
+                                  arg_start = i + 1
+                          i += 1
+                      name_idx = 2 if cls == 'EventWaitHandle' else 1
+                      if depth == 0 and len(arg_spans) > name_idx:
+                          s_idx, e_idx = arg_spans[name_idx]
+                          code = code[:s_idx] + ' (string)null' + code[e_idx:]
+                          pos = s_idx + len(' (string)null')
+                      else:
+                          pos = start_args
+              return code
+
+          for cs_file in glob.glob('src-openbve/source/**/*.cs', recursive=True):
+              orig = open(cs_file, encoding='utf-8', errors='ignore').read()
+              patched = strip_sync_names(orig)
+              if patched != orig:
+                  print(f"Patched named sync primitive in: {cs_file}")
+                  open(cs_file, 'w', encoding='utf-8').write(patched)
+
           for csproj in glob.glob('src-openbve/source/Plugins/**/*.csproj', recursive=True):
               txt = open(csproj, encoding='utf-8').read()
               txt = txt.replace('<Move ', '<Copy ')
@@ -289,7 +344,6 @@ jobs:
                   if (pfType != null)
                   {
                       var names = Enum.GetNames(pfType);
-                      Console.WriteLine("PixelFormat values: " + string.Join(", ", names));
                       pfMember = names.FirstOrDefault(n => n.Contains("Alpha") || n.Contains("RGBA")) ?? names.Last();
                   }
 
@@ -839,6 +893,28 @@ jobs:
                           sounds = s;
                       }}
 
+                      private static string ResolvePath(string path)
+                      {{
+                          if (string.IsNullOrEmpty(path)) return path;
+                          string normalized = path.Replace('\\', System.IO.Path.DirectorySeparatorChar);
+                          if (File.Exists(normalized)) return normalized;
+                          try
+                          {{
+                              string? dir = System.IO.Path.GetDirectoryName(normalized);
+                              string file = System.IO.Path.GetFileName(normalized);
+                              if (!string.IsNullOrEmpty(dir) && Directory.Exists(dir))
+                              {{
+                                  foreach (string f in Directory.EnumerateFiles(dir))
+                                  {{
+                                      if (string.Equals(System.IO.Path.GetFileName(f), file, StringComparison.OrdinalIgnoreCase))
+                                          return f;
+                                  }}
+                              }}
+                          }}
+                          catch {{ }}
+                          return normalized;
+                      }}
+
                       public override bool LoadTexture(ref OpenBveApi.Textures.Texture Texture, OpenGlTextureWrapMode WrapMode)
                       {{
                           return Renderer != null && Renderer.TextureManager.LoadTexture(ref Texture, WrapMode, 0, default, 0);
@@ -847,9 +923,10 @@ jobs:
                       public override bool LoadTexture(string Path, TextureParameters Parameters, out OpenBveApi.Textures.Texture Texture)
                       {{
                           Texture = null!;
-                          if (!string.IsNullOrEmpty(Path) && File.Exists(Path))
+                          string resolved = ResolvePath(Path);
+                          if (!string.IsNullOrEmpty(resolved) && File.Exists(resolved))
                           {{
-                              var nativeTex = DecodeTextureNative(Path);
+                              var nativeTex = DecodeTextureNative(resolved);
                               if (nativeTex != null)
                               {{
                                   Texture = Parameters != null ? nativeTex.ApplyParameters(Parameters) : nativeTex;
@@ -858,7 +935,7 @@ jobs:
                           }}
                           foreach (var p in textures)
                           {{
-                              if (p.CanLoadTexture(Path) && p.LoadTexture(Path, out Texture))
+                              if (p.CanLoadTexture(resolved) && p.LoadTexture(resolved, out Texture))
                               {{
                                   if (Parameters != null && Texture != null)
                                       Texture = Texture.ApplyParameters(Parameters);
@@ -871,9 +948,10 @@ jobs:
                       public override bool LoadObject(string Path, Encoding Encoding, out UnifiedObject Object)
                       {{
                           Object = null!;
+                          string resolved = ResolvePath(Path);
                           foreach (var p in objects)
                           {{
-                              if (p.CanLoadObject(Path) && p.LoadObject(Path, Encoding, out Object))
+                              if (p.CanLoadObject(resolved) && p.LoadObject(resolved, Encoding, out Object))
                                   return true;
                           }}
                           return false;
@@ -882,9 +960,10 @@ jobs:
                       public override bool LoadSound(string Path, out Sound Sound)
                       {{
                           Sound = null!;
+                          string resolved = ResolvePath(Path);
                           foreach (var p in sounds)
                           {{
-                              if (p.CanLoadSound(Path) && p.LoadSound(Path, out Sound))
+                              if (p.CanLoadSound(resolved) && p.LoadSound(resolved, out Sound))
                                   return true;
                           }}
                           return false;

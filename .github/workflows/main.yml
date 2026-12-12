@@ -126,9 +126,11 @@ jobs:
         run: |
           sudo apt-get update && sudo apt-get install -y mono-devel
           git clone --depth 1 https://github.com/leezer3/OpenBVE.git src-openbve
-          mkdir -p app/Assets
-          if [ -d "src-openbve/assets/Data" ]; then
-            cp -r src-openbve/assets/Data app/Assets/Data
+          mkdir -p app/Assets/Data
+          DATA_SRC=$(find src-openbve -maxdepth 3 -type d -name "Data" | head -n 1)
+          echo "Found OpenBVE Data folder: $DATA_SRC"
+          if [ -n "$DATA_SRC" ] && [ -d "$DATA_SRC" ]; then
+            cp -r "$DATA_SRC"/. app/Assets/Data/
           fi
           python3 - << 'EOF'
           import glob, os, re, urllib.request, xml.etree.ElementTree as ET
@@ -280,9 +282,6 @@ jobs:
                           .Where(m => !m.IsSpecialName && (m.Name.StartsWith("Render") || m.Name.StartsWith("Draw")))
                           .ToList();
 
-                      foreach (var vm in visMethods)
-                          Console.WriteLine($"VisibleObjects method: {vm.Name}({string.Join(", ", vm.GetParameters().Select(p => p.ParameterType.Name))})");
-
                       var validVis = visMethods
                           .Where(m => m.GetParameters().All(p => !p.ParameterType.IsByRef && (p.ParameterType == typeof(double) || p.ParameterType == typeof(float) || p.ParameterType == typeof(bool) || p.HasDefaultValue)))
                           .OrderBy(m => m.Name.Contains("Alpha") ? 1 : 0)
@@ -304,9 +303,6 @@ jobs:
                           .Where(m => !m.IsAbstract && !m.IsSpecialName && (m.Name.StartsWith("Render") || m.Name.StartsWith("Draw")))
                           .Where(m => m.GetParameters().All(p => !p.ParameterType.IsByRef && (p.ParameterType == typeof(double) || p.ParameterType == typeof(float) || p.HasDefaultValue)))
                           .ToList();
-
-                      foreach (var rm in renMethods)
-                          Console.WriteLine($"BaseRenderer method: {rm.Name}({string.Join(", ", rm.GetParameters().Select(p => p.ParameterType.Name))})");
 
                       var chosen = renMethods.FirstOrDefault(m => m.Name == "RenderScene") ?? renMethods.FirstOrDefault();
                       if (chosen != null)
@@ -393,7 +389,6 @@ jobs:
               }}
           }}
           ");
-                  Console.WriteLine("Generated AndroidOverrides.g.cs successfully.");
               }
           }
           EOF
@@ -585,7 +580,22 @@ jobs:
                       if (rPlugin == null)
                           throw new Exception("Plugin rute tidak ditemukan untuk: " + System.IO.Path.GetFileName(routePath));
 
-                      string railwayDir = System.IO.Path.GetDirectoryName(System.IO.Path.GetDirectoryName(routePath)!) ?? "";
+                      string railwayDir = "";
+                      var dirInfo = new DirectoryInfo(System.IO.Path.GetDirectoryName(routePath)!);
+                      while (dirInfo != null)
+                      {{
+                          if (Directory.Exists(System.IO.Path.Combine(dirInfo.FullName, "Object")) ||
+                              Directory.Exists(System.IO.Path.Combine(dirInfo.FullName, "Sound")) ||
+                              string.Equals(dirInfo.Name, "Railway", StringComparison.OrdinalIgnoreCase))
+                          {{
+                              railwayDir = dirInfo.FullName;
+                              break;
+                          }}
+                          dirInfo = dirInfo.Parent;
+                      }}
+                      if (string.IsNullOrEmpty(railwayDir))
+                          railwayDir = System.IO.Path.GetDirectoryName(System.IO.Path.GetDirectoryName(routePath)!) ?? "";
+
                       bool ok = rPlugin.LoadRoute(routePath, encoding, trainPath,
                           System.IO.Path.Combine(railwayDir, "Object"),
                           System.IO.Path.Combine(railwayDir, "Sound"),

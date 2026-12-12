@@ -473,6 +473,23 @@ jobs:
                   public static readonly ImageFormat MemoryBmp = new ImageFormat();
               }
 
+              public class FrameDimension
+              {
+                  public Guid Guid { get; private set; }
+                  public FrameDimension(Guid guid) { Guid = guid; }
+                  public static FrameDimension Time { get { return new FrameDimension(new Guid("6aedbd6d-3fb5-418a-83a6-7f45229dc872")); } }
+                  public static FrameDimension Resolution { get { return new FrameDimension(new Guid("84236f7b-3bd3-428f-8dab-4ea1439ca315")); } }
+                  public static FrameDimension Page { get { return new FrameDimension(new Guid("7462dc86-6180-4c7e-8e3f-ee7333a7a483")); } }
+              }
+
+              public sealed class ColorPalette
+              {
+                  public int Flags { get; set; }
+                  public Color[] Entries { get; set; }
+                  public ColorPalette() { Entries = new Color[256]; }
+                  public ColorPalette(int count) { Entries = new Color[count > 0 ? count : 256]; }
+              }
+
               public class FontFamily : IDisposable
               {
                   public string Name { get; private set; }
@@ -576,10 +593,15 @@ jobs:
               {
                   public Color Color { get; set; }
                   public float Width { get; set; }
+                  private static Color GetBrushColor(Brush brush)
+                  {
+                      SolidBrush sb = brush as SolidBrush;
+                      return sb != null ? sb.Color : Color.White;
+                  }
                   public Pen(Color color) : this(color, 1.0f) { }
                   public Pen(Color color, float width) { Color = color; Width = width; }
-                  public Pen(Brush brush) : this(brush is SolidBrush sb ? sb.Color : Color.White, 1.0f) { }
-                  public Pen(Brush brush, float width) : this(brush is SolidBrush sb ? sb.Color : Color.White, width) { }
+                  public Pen(Brush brush) : this(GetBrushColor(brush), 1.0f) { }
+                  public Pen(Brush brush, float width) : this(GetBrushColor(brush), width) { }
                   public void Dispose() { }
               }
 
@@ -612,7 +634,16 @@ jobs:
                   public float HorizontalResolution { get { return 96.0f; } }
                   public float VerticalResolution { get { return 96.0f; } }
                   public ImageFormat RawFormat { get { return ImageFormat.Png; } }
+                  public ColorPalette Palette { get; set; }
+                  public Guid[] FrameDimensionsList { get { return new Guid[] { FrameDimension.Time.Guid }; } }
 
+                  protected Image()
+                  {
+                      Palette = new ColorPalette();
+                  }
+
+                  public int GetFrameCount(FrameDimension dimension) { return 1; }
+                  public int SelectActiveFrame(FrameDimension dimension, int frameIndex) { return 0; }
                   public static Image FromFile(string filename) { return new Bitmap(filename); }
                   public static Image FromStream(Stream stream) { return new Bitmap(stream); }
                   public void Save(string filename) { }
@@ -649,7 +680,8 @@ jobs:
                   }
                   public Bitmap(Image original) : this(original != null ? original.Width : 1, original != null ? original.Height : 1)
                   {
-                      if (original is Bitmap b && b.Pixels.Length == Pixels.Length)
+                      Bitmap b = original as Bitmap;
+                      if (b != null && b.Pixels.Length == Pixels.Length)
                           Array.Copy(b.Pixels, Pixels, Pixels.Length);
                   }
                   public Bitmap(Image original, int width, int height) : this(width, height) { }
@@ -799,7 +831,8 @@ jobs:
                   public void DrawString(string s, Font font, Brush brush, RectangleF layoutRectangle, StringFormat format)
                   {
                       if (string.IsNullOrEmpty(s)) return;
-                      Color col = brush is SolidBrush sb ? sb.Color : Color.White;
+                      SolidBrush sb = brush as SolidBrush;
+                      Color col = sb != null ? sb.Color : Color.White;
                       int argb = unchecked((int)0xFF000000) | (col.ToArgb() & 0x00FFFFFF);
                       float sz = font != null ? font.Size : 12.0f;
                       int scale = System.Math.Max(1, (int)System.Math.Round(sz / 8.0f));
@@ -898,7 +931,8 @@ jobs:
 
                   public void FillRectangle(Brush brush, float x, float y, float width, float height)
                   {
-                      Color col = brush is SolidBrush sb ? sb.Color : Color.White;
+                      SolidBrush sb = brush as SolidBrush;
+                      Color col = sb != null ? sb.Color : Color.White;
                       int x0 = (int)System.Math.Round(x);
                       int y0 = (int)System.Math.Round(y);
                       int x1 = (int)System.Math.Round(x + width);
@@ -917,6 +951,8 @@ jobs:
                   public void DrawLine(Pen pen, int x1, int y1, int x2, int y2) { }
                   public void DrawImage(Image image, int x, int y) { }
                   public void DrawImage(Image image, float x, float y) { }
+                  public void DrawImage(Image image, Rectangle destRect) { }
+                  public void DrawImage(Image image, RectangleF destRect) { }
                   public void DrawImage(Image image, Rectangle destRect, Rectangle srcRect, GraphicsUnit srcUnit) { }
                   public void DrawImage(Image image, Rectangle destRect, int srcX, int srcY, int srcWidth, int srcHeight, GraphicsUnit srcUnit) { }
                   public void Flush() { }
@@ -953,6 +989,8 @@ jobs:
           using BitmapData = OpenBveApi.GdiShim.BitmapData;
           using ImageLockMode = OpenBveApi.GdiShim.ImageLockMode;
           using RotateFlipType = OpenBveApi.GdiShim.RotateFlipType;
+          using FrameDimension = OpenBveApi.GdiShim.FrameDimension;
+          using ColorPalette = OpenBveApi.GdiShim.ColorPalette;
           using TextRenderingHint = OpenBveApi.GdiShim.TextRenderingHint;
           using SmoothingMode = OpenBveApi.GdiShim.SmoothingMode;
           using InterpolationMode = OpenBveApi.GdiShim.InterpolationMode;'''
@@ -1033,13 +1071,14 @@ jobs:
               patched = re.sub(r'\b(?:OpenTK\.)?DisplayIndex\b', 'int', patched)
 
               patched = re.sub(r'\busing\s+System\.Drawing\.(?:Imaging|Drawing2D|Text)\s*;', 'using OpenBveApi.GdiShim;', patched)
-              patched = re.sub(r'\bSystem\.Drawing\.Imaging\.(BitmapData|ImageLockMode|PixelFormat|ImageFormat)\b', r'OpenBveApi.GdiShim.\1', patched)
+              patched = re.sub(r'\bSystem\.Drawing\.Imaging\.(BitmapData|ImageLockMode|PixelFormat|ImageFormat|FrameDimension|ColorPalette)\b', r'OpenBveApi.GdiShim.\1', patched)
               patched = re.sub(r'\bSystem\.Drawing\.Drawing2D\.(SmoothingMode|InterpolationMode)\b', r'OpenBveApi.GdiShim.\1', patched)
               patched = re.sub(r'\bSystem\.Drawing\.Text\.TextRenderingHint\b', 'OpenBveApi.GdiShim.TextRenderingHint', patched)
               patched = re.sub(r'\bSystem\.Drawing\.(Font|FontFamily|FontStyle|GraphicsUnit|StringFormat|StringFormatFlags|StringAlignment|StringTrimming|Bitmap|Image|Graphics|Brush|SolidBrush|Brushes|Pen|Pens|RotateFlipType)\b', r'OpenBveApi.GdiShim.\1', patched)
               patched = re.sub(r'(?<!GdiShim\.)\bPixelFormat\.(Format\w+|Undefined|DontCare|Canonical|Extended|Gdi|Alpha|PAlpha|Indexed|Max)\b', r'OpenBveApi.GdiShim.PixelFormat.\1', patched)
               patched = re.sub(r'(?<!GdiShim\.)\bImageFormat\.(Png|Bmp|Jpeg|Gif|Tiff|MemoryBmp)\b', r'OpenBveApi.GdiShim.ImageFormat.\1', patched)
               patched = re.sub(r'(?<!GdiShim\.)\bRotateFlipType\.(Rotate\w+)\b', r'OpenBveApi.GdiShim.RotateFlipType.\1', patched)
+              patched = re.sub(r'(?<!GdiShim\.)\bFrameDimension\.(Time|Resolution|Page)\b', r'OpenBveApi.GdiShim.FrameDimension.\1', patched)
 
               if re.search(r'\busing\s+System\.Drawing\s*;', patched) and 'OpenBveApi.GdiShim.Font' not in patched:
                   patched = re.sub(r'(\busing\s+System\.Drawing\s*;)', r'\1\n' + gdi_aliases, patched, count=1)

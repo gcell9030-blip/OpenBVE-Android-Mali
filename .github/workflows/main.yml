@@ -1909,7 +1909,8 @@ jobs:
 
                   foreach (var f in renType.GetFields(flags))
                   {
-                      if (f.IsInitOnly || f.IsLiteral || f.IsPrivate) continue;
+                      if (f.IsInitOnly || f.IsLiteral) continue;
+                      Console.WriteLine($"[BaseRenderer field] {f.FieldType.FullName} {f.Name} (private={f.IsPrivate})");
                       if (f.FieldType.Name == "OpenGlFonts" || f.FieldType.Name == "Lighting")
                       {
                           var ctor = f.FieldType.GetConstructors(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)
@@ -1927,12 +1928,16 @@ jobs:
                                   else if (tn == "FileSystem") args.Add("fs");
                                   else if (p.ParameterType == typeof(string)) args.Add("\"SansSerif\"");
                                   else if (p.ParameterType == typeof(bool)) args.Add("false");
-                                  else args.Add("default!");
+                                  else if (p.ParameterType.IsValueType) args.Add($"System.Activator.CreateInstance(typeof({FormatType(p.ParameterType)}))");
+                                  else args.Add("null");
                               }
-                              if (ctor.IsPublic)
-                                  sb.AppendLine($"                if (this.{f.Name} == null) this.{f.Name} = new {FormatType(f.FieldType)}({string.Join(", ", args)});");
-                              else
-                                  sb.AppendLine($"                if (this.{f.Name} == null) this.{f.Name} = ({FormatType(f.FieldType)}?)System.Activator.CreateInstance(typeof({FormatType(f.FieldType)}), System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance, null, new object?[] {{ {string.Join(", ", args)} }}, null);");
+                              string safeVar = new string(f.Name.Where(char.IsLetterOrDigit).ToArray());
+                              sb.AppendLine($"                var fld_{safeVar} = typeof({FormatType(renType)}).GetField(\"{f.Name}\", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);");
+                              sb.AppendLine($"                if (fld_{safeVar} != null && fld_{safeVar}.GetValue(this) == null)");
+                              sb.AppendLine($"                {{");
+                              sb.AppendLine($"                    var val_{safeVar} = System.Activator.CreateInstance(typeof({FormatType(f.FieldType)}), System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance, null, new object?[] {{ {string.Join(", ", args)} }}, null);");
+                              sb.AppendLine($"                    fld_{safeVar}.SetValue(this, val_{safeVar});");
+                              sb.AppendLine($"                }}");
                           }
                       }
                   }

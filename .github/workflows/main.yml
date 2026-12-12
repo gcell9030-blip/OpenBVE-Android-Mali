@@ -276,6 +276,15 @@ jobs:
 
           namespace OpenBveApi
           {
+              public struct AndroidScaleFactor
+              {
+                  public float X => 1.0f;
+                  public float Y => 1.0f;
+                  public static implicit operator float(AndroidScaleFactor s) => 1.0f;
+                  public static implicit operator double(AndroidScaleFactor s) => 1.0;
+                  public static implicit operator OpenBveApi.Math.Vector2(AndroidScaleFactor s) => new OpenBveApi.Math.Vector2(1.0, 1.0);
+              }
+
               public class AndroidDisplayResolution
               {
                   public int Width => 1280;
@@ -292,6 +301,7 @@ jobs:
                   public int Height => 720;
                   public float RefreshRate => 60.0f;
                   public int BitsPerPixel => 32;
+                  public AndroidScaleFactor ScaleFactor => new AndroidScaleFactor();
                   public Rectangle Bounds => new Rectangle(0, 0, 1280, 720);
                   public bool IsPrimary => true;
                   public AndroidDisplayResolution SelectedResolution => new AndroidDisplayResolution();

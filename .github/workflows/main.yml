@@ -776,7 +776,7 @@ jobs:
 
               public static class Brushes
               {{
-{brushes_props}
+          {brushes_props}
               }}
 
               public static class SystemBrushes
@@ -814,7 +814,7 @@ jobs:
 
               public static class Pens
               {{
-{pens_props}
+          {pens_props}
               }}
 
               public static class SystemPens

@@ -13,10 +13,10 @@ jobs:
       - name: Ambil file proyek
         uses: actions/checkout@v4
 
-      - name: Perbaiki atribut XML, kode EGL, Safe Line Tracer & referensi plugin
+      - name: Perbaiki atribut XML, Viewport 1280x720 Centered, Logger & Referensi Plugin
         run: |
           python3 - << 'EOF'
-          import os, re
+          import glob, os, re
 
           p = 'app/Resources/layout/activity_main.xml'
           if os.path.exists(p):
@@ -97,6 +97,92 @@ jobs:
                   mc = re.sub(r'(class\s+MainActivity[^{]*\{)', r'\1\n' + hook, mc, count=1)
               mc = re.sub(r'(StartActivity\s*\([^)]*\);)', r'OpenBveAndroid.CrashLogger.Log("Launching SimulationActivity");\n            \1', mc)
               open(ma, 'w', encoding='utf-8').write(mc)
+
+          for sim_cs in glob.glob('app/**/*.cs', recursive=True):
+              sc = open(sim_cs, encoding='utf-8', errors='ignore').read()
+              if re.search(r'\bclass\s+SimulationActivity\b', sc) and 'ApplyCentered16By9Viewport' not in sc:
+                  viewport_helper = '''
+                  private bool _viewportCentered;
+                  public override void OnWindowFocusChanged(bool hasFocus)
+                  {
+                      base.OnWindowFocusChanged(hasFocus);
+                      if (hasFocus) ApplyCentered16By9Viewport();
+                  }
+
+                  private void ApplyCentered16By9Viewport()
+                  {
+                      try
+                      {
+                          ActionBar?.Hide();
+                          Window?.AddFlags(Android.Views.WindowManagerFlags.Fullscreen);
+                          var decor = Window?.DecorView;
+                          if (decor == null) return;
+                          var glv = FindGlSurfaceView(decor);
+                          if (glv == null) return;
+                          if (glv.Parent is Android.Views.View parentView)
+                          {
+                              parentView.SetBackgroundColor(Android.Graphics.Color.Black);
+                              int pw = parentView.Width > 0 ? parentView.Width : Resources!.DisplayMetrics!.WidthPixels;
+                              int ph = parentView.Height > 0 ? parentView.Height : Resources!.DisplayMetrics!.HeightPixels;
+                              if (pw > 0 && ph > 0)
+                              {
+                                  int targetH = ph;
+                                  int targetW = (int)System.Math.Round(targetH * 16.0 / 9.0);
+                                  if (targetW > pw)
+                                  {
+                                      targetW = pw;
+                                      targetH = (int)System.Math.Round(targetW * 9.0 / 16.0);
+                                  }
+                                  int padX = (pw - targetW) / 2;
+                                  int padY = (ph - targetH) / 2;
+                                  glv.Holder?.SetFixedSize(1280, 720);
+                                  var lp = glv.LayoutParameters;
+                                  if (lp != null && (lp.Width != targetW || lp.Height != targetH))
+                                  {
+                                      lp.Width = targetW;
+                                      lp.Height = targetH;
+                                      glv.LayoutParameters = lp;
+                                  }
+                                  glv.Post(() =>
+                                  {
+                                      glv.SetX(padX);
+                                      glv.SetY(padY);
+                                  });
+                                  if (!_viewportCentered)
+                                  {
+                                      _viewportCentered = true;
+                                      OpenBveAndroid.CrashLogger.Log($"Viewport 16:9 centered -> {targetW}x{targetH} at X={padX}, Y={padY} (Parent {pw}x{ph})");
+                                  }
+                              }
+                          }
+                      }
+                      catch (System.Exception ex)
+                      {
+                          OpenBveAndroid.CrashLogger.Log("Viewport adjust warning: " + ex.Message);
+                      }
+                  }
+
+                  private static Android.Opengl.GLSurfaceView? FindGlSurfaceView(Android.Views.View root)
+                  {
+                      if (root is Android.Opengl.GLSurfaceView g) return g;
+                      if (root is Android.Views.ViewGroup vg)
+                      {
+                          for (int i = 0; i < vg.ChildCount; i++)
+                          {
+                              var child = vg.GetChildAt(i);
+                              if (child != null)
+                              {
+                                  var found = FindGlSurfaceView(child);
+                                  if (found != null) return found;
+                              }
+                          }
+                      }
+                      return null;
+                  }
+                  '''
+                  sc = re.sub(r'(class\s+SimulationActivity[^{]*\{)', r'\1\n' + viewport_helper, sc, count=1)
+                  open(sim_cs, 'w', encoding='utf-8').write(sc)
+                  print(f"Patched 16:9 centered viewport into: {sim_cs}")
 
           csproj = 'app/OpenBveAndroid.csproj'
           txt = open(csproj, encoding='utf-8').read()
@@ -208,6 +294,13 @@ jobs:
                   '(System.Reflection.Assembly.GetEntryAssembly() ?? System.Reflection.Assembly.GetExecutingAssembly())',
                   patched
               )
+              patched = re.sub(r'\b(?:OpenTK\.)?DisplayDevice\.Default\.Width\b', '1280', patched)
+              patched = re.sub(r'\b(?:OpenTK\.)?DisplayDevice\.Default\.Height\b', '720', patched)
+              patched = re.sub(r'\b(?:OpenTK\.)?DisplayDevice\.Default\.RefreshRate\b', '60.0f', patched)
+              patched = re.sub(r'\b(?:OpenTK\.)?DisplayDevice\.Default\.BitsPerPixel\b', '32', patched)
+              patched = re.sub(r'\b(?:OpenTK\.)?DisplayDevice\.Default\s*!=\s*null\b', 'true', patched)
+              patched = re.sub(r'\b(?:OpenTK\.)?DisplayDevice\.Default\s*==\s*null\b', 'false', patched)
+              patched = re.sub(r'\b(?:OpenTK\.)?DisplayDevice\.AvailableDisplays\b', 'new System.Collections.Generic.List<OpenTK.DisplayDevice>()', patched)
               if os.path.basename(cs_file) == 'FileSystem.cs':
                   patched = patched.replace('SpecialFolder.CommonApplicationData', 'SpecialFolder.Personal')
               if patched != orig:
@@ -741,6 +834,8 @@ jobs:
                       {set_old_ren}
 
                       renderer = new AndroidRenderer(host, options, fs);
+                      renderer.Screen.Width = 1280;
+                      renderer.Screen.Height = 720;
                       host.Renderer = renderer;
                       {pre_init}
                       CrashLogger.Log("Step 3b: Renderer initialized");
@@ -871,8 +966,9 @@ jobs:
                   public static void Resize(int w, int h)
                   {{
                       if (renderer == null) return;
-                      renderer.Screen.Width = w;
-                      renderer.Screen.Height = h;
+                      renderer.Screen.Width = 1280;
+                      renderer.Screen.Height = 720;
+                      GL.Viewport(0, 0, w, h);
                       renderer.UpdateViewport((ViewportChangeMode)0);
                   }}
 

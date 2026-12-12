@@ -315,26 +315,52 @@ jobs:
           '''
           open('src-openbve/source/OpenBveApi/AndroidDisplayDevice.cs', 'w', encoding='utf-8').write(display_device_cs)
 
-          gdi_shim_cs = r'''using System;
+          all_named_colors = [
+              "AliceBlue", "AntiqueWhite", "Aqua", "Aquamarine", "Azure", "Beige", "Bisque", "Black",
+              "BlanchedAlmond", "Blue", "BlueViolet", "Brown", "BurlyWood", "CadetBlue", "Chartreuse",
+              "Chocolate", "Coral", "CornflowerBlue", "Cornsilk", "Crimson", "Cyan", "DarkBlue", "DarkCyan",
+              "DarkGoldenrod", "DarkGray", "DarkGreen", "DarkKhaki", "DarkMagenta", "DarkOliveGreen",
+              "DarkOrange", "DarkOrchid", "DarkRed", "DarkSalmon", "DarkSeaGreen", "DarkSlateBlue",
+              "DarkSlateGray", "DarkTurquoise", "DarkViolet", "DeepPink", "DeepSkyBlue", "DimGray",
+              "DodgerBlue", "Firebrick", "FloralWhite", "ForestGreen", "Fuchsia", "Gainsboro", "GhostWhite",
+              "Gold", "Goldenrod", "Gray", "Green", "GreenYellow", "Honeydew", "HotPink", "IndianRed",
+              "Indigo", "Ivory", "Khaki", "Lavender", "LavenderBlush", "LawnGreen", "LemonChiffon",
+              "LightBlue", "LightCoral", "LightCyan", "LightGoldenrodYellow", "LightGray", "LightGreen",
+              "LightPink", "LightSalmon", "LightSeaGreen", "LightSkyBlue", "LightSlateGray",
+              "LightSteelBlue", "LightYellow", "Lime", "LimeGreen", "Linen", "Magenta", "Maroon",
+              "MediumAquamarine", "MediumBlue", "MediumOrchid", "MediumPurple", "MediumSeaGreen",
+              "MediumSlateBlue", "MediumSpringGreen", "MediumTurquoise", "MediumVioletRed", "MidnightBlue",
+              "MintCream", "MistyRose", "Moccasin", "NavajoWhite", "Navy", "OldLace", "Olive", "OliveDrab",
+              "Orange", "OrangeRed", "Orchid", "PaleGoldenrod", "PaleGreen", "PaleTurquoise",
+              "PaleVioletRed", "PapayaWhip", "PeachPuff", "Peru", "Pink", "Plum", "PowderBlue", "Purple",
+              "RebeccaPurple", "Red", "RosyBrown", "RoyalBlue", "SaddleBrown", "Salmon", "SandyBrown",
+              "SeaGreen", "SeaShell", "Sienna", "Silver", "SkyBlue", "SlateBlue", "SlateGray", "Snow",
+              "SpringGreen", "SteelBlue", "Tan", "Teal", "Thistle", "Tomato", "Transparent", "Turquoise",
+              "Violet", "Wheat", "White", "WhiteSmoke", "Yellow", "YellowGreen"
+          ]
+          brushes_props = "\n".join(f"                  public static Brush {c} {{ get {{ return new SolidBrush(Color.{c}); }} }}" for c in all_named_colors)
+          pens_props = "\n".join(f"                  public static Pen {c} {{ get {{ return new Pen(Color.{c}); }} }}" for c in all_named_colors)
+
+          gdi_shim_cs = f'''using System;
           using System.Collections.Generic;
           using System.Drawing;
           using System.IO;
           using System.Runtime.InteropServices;
 
           namespace OpenBveApi.GdiShim
-          {
+          {{
               [Flags]
               public enum FontStyle
-              {
+              {{
                   Regular = 0,
                   Bold = 1,
                   Italic = 2,
                   Underline = 4,
                   Strikeout = 8
-              }
+              }}
 
               public enum GraphicsUnit
-              {
+              {{
                   World = 0,
                   Display = 1,
                   Pixel = 2,
@@ -342,28 +368,28 @@ jobs:
                   Inch = 4,
                   Document = 5,
                   Millimeter = 6
-              }
+              }}
 
               public enum StringAlignment
-              {
+              {{
                   Near = 0,
                   Center = 1,
                   Far = 2
-              }
+              }}
 
               public enum StringTrimming
-              {
+              {{
                   None = 0,
                   Character = 1,
                   Word = 2,
                   EllipsisCharacter = 3,
                   EllipsisWord = 4,
                   EllipsisPath = 5
-              }
+              }}
 
               [Flags]
               public enum StringFormatFlags
-              {
+              {{
                   DirectionRightToLeft = 1,
                   DirectionVertical = 2,
                   FitBlackBox = 4,
@@ -373,30 +399,30 @@ jobs:
                   NoWrap = 4096,
                   LineLimit = 8192,
                   NoClip = 16384
-              }
+              }}
 
               public enum TextRenderingHint
-              {
+              {{
                   SystemDefault = 0,
                   SingleBitPerPixelGridFit = 1,
                   SingleBitPerPixel = 2,
                   AntiAliasGridFit = 3,
                   AntiAlias = 4,
                   ClearTypeGridFit = 5
-              }
+              }}
 
               public enum SmoothingMode
-              {
+              {{
                   Invalid = -1,
                   Default = 0,
                   HighSpeed = 1,
                   HighQuality = 2,
                   None = 3,
                   AntiAlias = 4
-              }
+              }}
 
               public enum InterpolationMode
-              {
+              {{
                   Invalid = -1,
                   Default = 0,
                   Low = 1,
@@ -406,10 +432,99 @@ jobs:
                   NearestNeighbor = 5,
                   HighQualityBilinear = 6,
                   HighQualityBicubic = 7
-              }
+              }}
+
+              public enum PixelOffsetMode
+              {{
+                  Invalid = -1,
+                  Default = 0,
+                  HighSpeed = 1,
+                  HighQuality = 2,
+                  None = 3,
+                  Half = 4
+              }}
+
+              public enum CompositingMode
+              {{
+                  SourceOver = 0,
+                  SourceCopy = 1
+              }}
+
+              public enum CompositingQuality
+              {{
+                  Invalid = -1,
+                  Default = 0,
+                  HighSpeed = 1,
+                  HighQuality = 2,
+                  GammaCorrected = 3,
+                  AssumeLinear = 4
+              }}
+
+              public enum FillMode
+              {{
+                  Alternate = 0,
+                  Winding = 1
+              }}
+
+              public enum DashStyle
+              {{
+                  Solid = 0,
+                  Dash = 1,
+                  Dot = 2,
+                  DashDot = 3,
+                  DashDotDot = 4,
+                  Custom = 5
+              }}
+
+              public enum LineCap
+              {{
+                  Flat = 0,
+                  Square = 1,
+                  Round = 2,
+                  Triangle = 3,
+                  NoAnchor = 16,
+                  SquareAnchor = 17,
+                  RoundAnchor = 18,
+                  DiamondAnchor = 19,
+                  ArrowAnchor = 20,
+                  AnchorMask = 240,
+                  Custom = 255
+              }}
+
+              public enum LineJoin
+              {{
+                  Miter = 0,
+                  Bevel = 1,
+                  Round = 2,
+                  MiterClipped = 3
+              }}
+
+              public enum MatrixOrder
+              {{
+                  Prepend = 0,
+                  Append = 1
+              }}
+
+              public enum LinearGradientMode
+              {{
+                  Horizontal = 0,
+                  Vertical = 1,
+                  ForwardDiagonal = 2,
+                  BackwardDiagonal = 3
+              }}
+
+              public enum HatchStyle
+              {{
+                  Horizontal = 0,
+                  Vertical = 1,
+                  ForwardDiagonal = 2,
+                  BackwardDiagonal = 3,
+                  Cross = 4,
+                  DiagonalCross = 5
+              }}
 
               public enum PixelFormat
-              {
+              {{
                   Undefined = 0,
                   DontCare = 0,
                   Format1bppIndexed = 196865,
@@ -433,18 +548,18 @@ jobs:
                   PAlpha = 524288,
                   Indexed = 65536,
                   Max = 15
-              }
+              }}
 
               public enum ImageLockMode
-              {
+              {{
                   ReadOnly = 1,
                   WriteOnly = 2,
                   ReadWrite = 3,
                   UserInputBuffer = 4
-              }
+              }}
 
               public enum RotateFlipType
-              {
+              {{
                   RotateNoneFlipNone = 0,
                   Rotate90FlipNone = 1,
                   Rotate180FlipNone = 2,
@@ -461,334 +576,472 @@ jobs:
                   Rotate90FlipXY = 3,
                   Rotate180FlipXY = 0,
                   Rotate270FlipXY = 1
-              }
+              }}
 
               public class ImageFormat
-              {
+              {{
                   public static readonly ImageFormat Png = new ImageFormat();
                   public static readonly ImageFormat Bmp = new ImageFormat();
                   public static readonly ImageFormat Jpeg = new ImageFormat();
                   public static readonly ImageFormat Gif = new ImageFormat();
                   public static readonly ImageFormat Tiff = new ImageFormat();
                   public static readonly ImageFormat MemoryBmp = new ImageFormat();
-              }
+              }}
 
               public sealed class ImageAttributes : IDisposable
-              {
-                  public void SetColorKey(Color colorLow, Color colorHigh) { }
-                  public void ClearColorKey() { }
-                  public void Dispose() { }
-              }
+              {{
+                  public void SetColorKey(Color colorLow, Color colorHigh) {{ }}
+                  public void ClearColorKey() {{ }}
+                  public void Dispose() {{ }}
+              }}
+
+              public sealed class GraphicsState {{ }}
+
+              public sealed class Matrix : IDisposable
+              {{
+                  public float[] Elements {{ get; private set; }}
+                  public Matrix() {{ Elements = new float[] {{ 1, 0, 0, 1, 0, 0 }}; }}
+                  public Matrix(float m11, float m12, float m21, float m22, float dx, float dy) {{ Elements = new float[] {{ m11, m12, m21, m22, dx, dy }}; }}
+                  public void Translate(float offsetX, float offsetY) {{ }}
+                  public void Rotate(float angle) {{ }}
+                  public void Scale(float scaleX, float scaleY) {{ }}
+                  public void Reset() {{ Elements = new float[] {{ 1, 0, 0, 1, 0, 0 }}; }}
+                  public void Dispose() {{ }}
+              }}
+
+              public sealed class GraphicsPath : IDisposable
+              {{
+                  internal readonly List<PointF[]> Figures = new List<PointF[]>();
+                  private readonly List<PointF> _current = new List<PointF>();
+                  public FillMode FillMode {{ get; set; }}
+                  public GraphicsPath() {{ }}
+                  public GraphicsPath(FillMode fillMode) {{ FillMode = fillMode; }}
+                  public void StartFigure() {{ if (_current.Count > 0) {{ Figures.Add(_current.ToArray()); _current.Clear(); }} }}
+                  public void CloseFigure() {{ if (_current.Count > 0) {{ _current.Add(_current[0]); Figures.Add(_current.ToArray()); _current.Clear(); }} }}
+                  public void CloseAllFigures() {{ CloseFigure(); }}
+                  public void AddLine(float x1, float y1, float x2, float y2) {{ _current.Add(new PointF(x1, y1)); _current.Add(new PointF(x2, y2)); }}
+                  public void AddLine(PointF pt1, PointF pt2) {{ AddLine(pt1.X, pt1.Y, pt2.X, pt2.Y); }}
+                  public void AddLines(PointF[] points) {{ if (points != null) _current.AddRange(points); }}
+                  public void AddLines(Point[] points) {{ if (points != null) foreach (var p in points) _current.Add(new PointF(p.X, p.Y)); }}
+                  public void AddPolygon(PointF[] points) {{ if (points != null && points.Length > 0) {{ StartFigure(); _current.AddRange(points); CloseFigure(); }} }}
+                  public void AddPolygon(Point[] points) {{ if (points != null && points.Length > 0) {{ StartFigure(); foreach (var p in points) _current.Add(new PointF(p.X, p.Y)); CloseFigure(); }} }}
+                  public void AddRectangle(RectangleF rect) {{ AddPolygon(new[] {{ new PointF(rect.Left, rect.Top), new PointF(rect.Right, rect.Top), new PointF(rect.Right, rect.Bottom), new PointF(rect.Left, rect.Bottom) }}); }}
+                  public void AddRectangle(Rectangle rect) {{ AddRectangle((RectangleF)rect); }}
+                  public void AddEllipse(float x, float y, float width, float height) {{ AddRectangle(new RectangleF(x, y, width, height)); }}
+                  public void AddEllipse(RectangleF rect) {{ AddRectangle(rect); }}
+                  public void AddArc(float x, float y, float width, float height, float startAngle, float sweepAngle) {{ }}
+                  public void AddBezier(float x1, float y1, float x2, float y2, float x3, float y3, float x4, float y4) {{ _current.Add(new PointF(x1, y1)); _current.Add(new PointF(x4, y4)); }}
+                  public void AddCurve(PointF[] points) {{ if (points != null) _current.AddRange(points); }}
+                  public void AddString(string s, FontFamily family, int style, float emSize, PointF origin, StringFormat format) {{ }}
+                  public RectangleF GetBounds() {{ return new RectangleF(0, 0, 1, 1); }}
+                  public void Reset() {{ Figures.Clear(); _current.Clear(); }}
+                  public void Dispose() {{ }}
+              }}
+
+              public sealed class Region : IDisposable
+              {{
+                  public Region() {{ }}
+                  public Region(Rectangle rect) {{ }}
+                  public Region(RectangleF rect) {{ }}
+                  public Region(GraphicsPath path) {{ }}
+                  public void Dispose() {{ }}
+              }}
 
               public class FrameDimension
-              {
-                  public Guid Guid { get; private set; }
-                  public FrameDimension(Guid guid) { Guid = guid; }
-                  public static FrameDimension Time { get { return new FrameDimension(new Guid("6aedbd6d-3fb5-418a-83a6-7f45229dc872")); } }
-                  public static FrameDimension Resolution { get { return new FrameDimension(new Guid("84236f7b-3bd3-428f-8dab-4ea1439ca315")); } }
-                  public static FrameDimension Page { get { return new FrameDimension(new Guid("7462dc86-6180-4c7e-8e3f-ee7333a7a483")); } }
-              }
+              {{
+                  public Guid Guid {{ get; private set; }}
+                  public FrameDimension(Guid guid) {{ Guid = guid; }}
+                  public static FrameDimension Time {{ get {{ return new FrameDimension(new Guid("6aedbd6d-3fb5-418a-83a6-7f45229dc872")); }} }}
+                  public static FrameDimension Resolution {{ get {{ return new FrameDimension(new Guid("84236f7b-3bd3-428f-8dab-4ea1439ca315")); }} }}
+                  public static FrameDimension Page {{ get {{ return new FrameDimension(new Guid("7462dc86-6180-4c7e-8e3f-ee7333a7a483")); }} }}
+              }}
 
               public sealed class ColorPalette
-              {
-                  public int Flags { get; set; }
-                  public Color[] Entries { get; set; }
-                  public ColorPalette() { Entries = new Color[256]; }
-                  public ColorPalette(int count) { Entries = new Color[count > 0 ? count : 256]; }
-              }
+              {{
+                  public int Flags {{ get; set; }}
+                  public Color[] Entries {{ get; set; }}
+                  public ColorPalette() {{ Entries = new Color[256]; }}
+                  public ColorPalette(int count) {{ Entries = new Color[count > 0 ? count : 256]; }}
+              }}
 
               public class FontFamily : IDisposable
-              {
-                  public string Name { get; private set; }
-                  public FontFamily(string name) { Name = string.IsNullOrEmpty(name) ? "SansSerif" : name; }
-                  public static FontFamily GenericSansSerif { get { return new FontFamily("SansSerif"); } }
-                  public static FontFamily GenericSerif { get { return new FontFamily("Serif"); } }
-                  public static FontFamily GenericMonospace { get { return new FontFamily("Monospace"); } }
-                  public static FontFamily[] Families { get { return new FontFamily[] { GenericSansSerif, GenericSerif, GenericMonospace }; } }
-                  public bool IsStyleAvailable(FontStyle style) { return true; }
-                  public int GetEmHeight(FontStyle style) { return 2048; }
-                  public int GetCellAscent(FontStyle style) { return 1638; }
-                  public int GetCellDescent(FontStyle style) { return 410; }
-                  public int GetLineSpacing(FontStyle style) { return 2355; }
-                  public void Dispose() { }
-              }
+              {{
+                  public string Name {{ get; private set; }}
+                  public FontFamily(string name) {{ Name = string.IsNullOrEmpty(name) ? "SansSerif" : name; }}
+                  public static FontFamily GenericSansSerif {{ get {{ return new FontFamily("SansSerif"); }} }}
+                  public static FontFamily GenericSerif {{ get {{ return new FontFamily("Serif"); }} }}
+                  public static FontFamily GenericMonospace {{ get {{ return new FontFamily("Monospace"); }} }}
+                  public static FontFamily[] Families {{ get {{ return new FontFamily[] {{ GenericSansSerif, GenericSerif, GenericMonospace }}; }} }}
+                  public bool IsStyleAvailable(FontStyle style) {{ return true; }}
+                  public int GetEmHeight(FontStyle style) {{ return 2048; }}
+                  public int GetCellAscent(FontStyle style) {{ return 1638; }}
+                  public int GetCellDescent(FontStyle style) {{ return 410; }}
+                  public int GetLineSpacing(FontStyle style) {{ return 2355; }}
+                  public void Dispose() {{ }}
+              }}
 
               public class Font : IDisposable
-              {
-                  public FontFamily FontFamily { get; private set; }
-                  public float Size { get; private set; }
-                  public float SizeInPoints { get { return Size; } }
-                  public FontStyle Style { get; private set; }
-                  public GraphicsUnit Unit { get; private set; }
-                  public string Name { get { return FontFamily.Name; } }
-                  public bool Bold { get { return (Style & FontStyle.Bold) != 0; } }
-                  public bool Italic { get { return (Style & FontStyle.Italic) != 0; } }
-                  public bool Underline { get { return (Style & FontStyle.Underline) != 0; } }
-                  public int Height { get { return (int)System.Math.Ceiling(Size * 1.35f); } }
+              {{
+                  public FontFamily FontFamily {{ get; private set; }}
+                  public float Size {{ get; private set; }}
+                  public float SizeInPoints {{ get {{ return Size; }} }}
+                  public FontStyle Style {{ get; private set; }}
+                  public GraphicsUnit Unit {{ get; private set; }}
+                  public string Name {{ get {{ return FontFamily.Name; }} }}
+                  public bool Bold {{ get {{ return (Style & FontStyle.Bold) != 0; }} }}
+                  public bool Italic {{ get {{ return (Style & FontStyle.Italic) != 0; }} }}
+                  public bool Underline {{ get {{ return (Style & FontStyle.Underline) != 0; }} }}
+                  public int Height {{ get {{ return (int)System.Math.Ceiling(Size * 1.35f); }} }}
 
                   public Font(FontFamily family, float emSize, FontStyle style, GraphicsUnit unit)
-                  {
+                  {{
                       FontFamily = family ?? FontFamily.GenericSansSerif;
                       Size = emSize > 0 ? emSize : 12.0f;
                       Style = style;
                       Unit = unit;
-                  }
-                  public Font(FontFamily family, float emSize, FontStyle style) : this(family, emSize, style, GraphicsUnit.Point) { }
-                  public Font(FontFamily family, float emSize, GraphicsUnit unit) : this(family, emSize, FontStyle.Regular, unit) { }
-                  public Font(FontFamily family, float emSize) : this(family, emSize, FontStyle.Regular, GraphicsUnit.Point) { }
-                  public Font(string familyName, float emSize, FontStyle style, GraphicsUnit unit) : this(new FontFamily(familyName), emSize, style, unit) { }
-                  public Font(string familyName, float emSize, FontStyle style) : this(new FontFamily(familyName), emSize, style, GraphicsUnit.Point) { }
-                  public Font(string familyName, float emSize, GraphicsUnit unit) : this(new FontFamily(familyName), emSize, FontStyle.Regular, unit) { }
-                  public Font(string familyName, float emSize) : this(new FontFamily(familyName), emSize, FontStyle.Regular, GraphicsUnit.Point) { }
-                  public Font(Font prototype, FontStyle newStyle) : this(prototype != null ? prototype.FontFamily : FontFamily.GenericSansSerif, prototype != null ? prototype.Size : 12.0f, newStyle, prototype != null ? prototype.Unit : GraphicsUnit.Point) { }
+                  }}
+                  public Font(FontFamily family, float emSize, FontStyle style) : this(family, emSize, style, GraphicsUnit.Point) {{ }}
+                  public Font(FontFamily family, float emSize, GraphicsUnit unit) : this(family, emSize, FontStyle.Regular, unit) {{ }}
+                  public Font(FontFamily family, float emSize) : this(family, emSize, FontStyle.Regular, GraphicsUnit.Point) {{ }}
+                  public Font(string familyName, float emSize, FontStyle style, GraphicsUnit unit) : this(new FontFamily(familyName), emSize, style, unit) {{ }}
+                  public Font(string familyName, float emSize, FontStyle style) : this(new FontFamily(familyName), emSize, style, GraphicsUnit.Point) {{ }}
+                  public Font(string familyName, float emSize, GraphicsUnit unit) : this(new FontFamily(familyName), emSize, FontStyle.Regular, unit) {{ }}
+                  public Font(string familyName, float emSize) : this(new FontFamily(familyName), emSize, FontStyle.Regular, GraphicsUnit.Point) {{ }}
+                  public Font(Font prototype, FontStyle newStyle) : this(prototype != null ? prototype.FontFamily : FontFamily.GenericSansSerif, prototype != null ? prototype.Size : 12.0f, newStyle, prototype != null ? prototype.Unit : GraphicsUnit.Point) {{ }}
 
-                  public float GetHeight() { return Size * 1.35f; }
-                  public float GetHeight(Graphics graphics) { return GetHeight(); }
-                  public float GetHeight(float dpi) { return GetHeight(); }
-                  public object Clone() { return new Font(FontFamily, Size, Style, Unit); }
-                  public void Dispose() { }
-              }
+                  public float GetHeight() {{ return Size * 1.35f; }}
+                  public float GetHeight(Graphics graphics) {{ return GetHeight(); }}
+                  public float GetHeight(float dpi) {{ return GetHeight(); }}
+                  public object Clone() {{ return new Font(FontFamily, Size, Style, Unit); }}
+                  public void Dispose() {{ }}
+              }}
 
               public class StringFormat : IDisposable
-              {
-                  public StringAlignment Alignment { get; set; }
-                  public StringAlignment LineAlignment { get; set; }
-                  public StringFormatFlags FormatFlags { get; set; }
-                  public StringTrimming Trimming { get; set; }
-                  public StringFormat() { }
-                  public StringFormat(StringFormatFlags options) { FormatFlags = options; }
+              {{
+                  public StringAlignment Alignment {{ get; set; }}
+                  public StringAlignment LineAlignment {{ get; set; }}
+                  public StringFormatFlags FormatFlags {{ get; set; }}
+                  public StringTrimming Trimming {{ get; set; }}
+                  public StringFormat() {{ }}
+                  public StringFormat(StringFormatFlags options) {{ FormatFlags = options; }}
                   public StringFormat(StringFormat format)
-                  {
+                  {{
                       if (format != null)
-                      {
+                      {{
                           Alignment = format.Alignment;
                           LineAlignment = format.LineAlignment;
                           FormatFlags = format.FormatFlags;
                           Trimming = format.Trimming;
-                      }
-                  }
-                  public static StringFormat GenericDefault { get { return new StringFormat(); } }
-                  public static StringFormat GenericTypographic { get { return new StringFormat(StringFormatFlags.NoClip | StringFormatFlags.FitBlackBox); } }
-                  public void SetTabStops(float firstTabOffset, float[] tabStops) { }
-                  public void Dispose() { }
-              }
+                      }}
+                  }}
+                  public static StringFormat GenericDefault {{ get {{ return new StringFormat(); }} }}
+                  public static StringFormat GenericTypographic {{ get {{ return new StringFormat(StringFormatFlags.NoClip | StringFormatFlags.FitBlackBox); }} }}
+                  public void SetTabStops(float firstTabOffset, float[] tabStops) {{ }}
+                  public void Dispose() {{ }}
+              }}
 
               public abstract class Brush : IDisposable
-              {
-                  public virtual void Dispose() { }
-              }
+              {{
+                  public virtual void Dispose() {{ }}
+              }}
 
               public class SolidBrush : Brush
-              {
-                  public Color Color { get; set; }
-                  public SolidBrush(Color color) { Color = color; }
-              }
+              {{
+                  public Color Color {{ get; set; }}
+                  public SolidBrush(Color color) {{ Color = color; }}
+              }}
+
+              public class LinearGradientBrush : SolidBrush
+              {{
+                  public Color[] LinearColors {{ get; set; }}
+                  public LinearGradientBrush(Point point1, Point point2, Color color1, Color color2) : base(color1) {{ LinearColors = new[] {{ color1, color2 }}; }}
+                  public LinearGradientBrush(PointF point1, PointF point2, Color color1, Color color2) : base(color1) {{ LinearColors = new[] {{ color1, color2 }}; }}
+                  public LinearGradientBrush(Rectangle rect, Color color1, Color color2, LinearGradientMode mode) : base(color1) {{ LinearColors = new[] {{ color1, color2 }}; }}
+                  public LinearGradientBrush(RectangleF rect, Color color1, Color color2, LinearGradientMode mode) : base(color1) {{ LinearColors = new[] {{ color1, color2 }}; }}
+                  public LinearGradientBrush(Rectangle rect, Color color1, Color color2, float angle) : base(color1) {{ LinearColors = new[] {{ color1, color2 }}; }}
+                  public LinearGradientBrush(RectangleF rect, Color color1, Color color2, float angle) : base(color1) {{ LinearColors = new[] {{ color1, color2 }}; }}
+              }}
+
+              public class HatchBrush : SolidBrush
+              {{
+                  public HatchBrush(HatchStyle hatchstyle, Color foreColor) : base(foreColor) {{ }}
+                  public HatchBrush(HatchStyle hatchstyle, Color foreColor, Color backColor) : base(foreColor) {{ }}
+              }}
+
+              public class TextureBrush : SolidBrush
+              {{
+                  public TextureBrush(Image image) : base(Color.White) {{ }}
+                  public TextureBrush(Image image, Rectangle dstRect) : base(Color.White) {{ }}
+              }}
 
               public static class Brushes
-              {
-                  public static Brush White { get { return new SolidBrush(Color.White); } }
-                  public static Brush Black { get { return new SolidBrush(Color.Black); } }
-                  public static Brush Transparent { get { return new SolidBrush(Color.Transparent); } }
-                  public static Brush Red { get { return new SolidBrush(Color.Red); } }
-                  public static Brush Green { get { return new SolidBrush(Color.Green); } }
-                  public static Brush Blue { get { return new SolidBrush(Color.Blue); } }
-                  public static Brush Yellow { get { return new SolidBrush(Color.Yellow); } }
-                  public static Brush Gray { get { return new SolidBrush(Color.Gray); } }
-              }
+              {{
+{brushes_props}
+              }}
+
+              public static class SystemBrushes
+              {{
+                  public static Brush Control {{ get {{ return new SolidBrush(SystemColors.Control); }} }}
+                  public static Brush ControlText {{ get {{ return new SolidBrush(SystemColors.ControlText); }} }}
+                  public static Brush Window {{ get {{ return new SolidBrush(SystemColors.Window); }} }}
+                  public static Brush WindowText {{ get {{ return new SolidBrush(SystemColors.WindowText); }} }}
+                  public static Brush Highlight {{ get {{ return new SolidBrush(SystemColors.Highlight); }} }}
+                  public static Brush HighlightText {{ get {{ return new SolidBrush(SystemColors.HighlightText); }} }}
+              }}
 
               public class Pen : IDisposable
-              {
-                  public Color Color { get; set; }
-                  public float Width { get; set; }
+              {{
+                  public Color Color {{ get; set; }}
+                  public float Width {{ get; set; }}
+                  public DashStyle DashStyle {{ get; set; }}
+                  public float[] DashPattern {{ get; set; }}
+                  public LineCap StartCap {{ get; set; }}
+                  public LineCap EndCap {{ get; set; }}
+                  public LineJoin LineJoin {{ get; set; }}
+                  public float MiterLimit {{ get; set; }}
+                  public Brush Brush {{ get; set; }}
                   private static Color GetBrushColor(Brush brush)
-                  {
+                  {{
                       SolidBrush sb = brush as SolidBrush;
                       return sb != null ? sb.Color : Color.White;
-                  }
-                  public Pen(Color color) : this(color, 1.0f) { }
-                  public Pen(Color color, float width) { Color = color; Width = width; }
-                  public Pen(Brush brush) : this(GetBrushColor(brush), 1.0f) { }
-                  public Pen(Brush brush, float width) : this(GetBrushColor(brush), width) { }
-                  public void Dispose() { }
-              }
+                  }}
+                  public Pen(Color color) : this(color, 1.0f) {{ }}
+                  public Pen(Color color, float width) {{ Color = color; Width = width; Brush = new SolidBrush(color); }}
+                  public Pen(Brush brush) : this(GetBrushColor(brush), 1.0f) {{ Brush = brush; }}
+                  public Pen(Brush brush, float width) : this(GetBrushColor(brush), width) {{ Brush = brush; }}
+                  public void Dispose() {{ }}
+              }}
 
               public static class Pens
-              {
-                  public static Pen White { get { return new Pen(Color.White); } }
-                  public static Pen Black { get { return new Pen(Color.Black); } }
-                  public static Pen Red { get { return new Pen(Color.Red); } }
-                  public static Pen Green { get { return new Pen(Color.Green); } }
-                  public static Pen Blue { get { return new Pen(Color.Blue); } }
-                  public static Pen Yellow { get { return new Pen(Color.Yellow); } }
-              }
+              {{
+{pens_props}
+              }}
+
+              public static class SystemPens
+              {{
+                  public static Pen Control {{ get {{ return new Pen(SystemColors.Control); }} }}
+                  public static Pen ControlDark {{ get {{ return new Pen(SystemColors.ControlDark); }} }}
+                  public static Pen ControlLight {{ get {{ return new Pen(SystemColors.ControlLight); }} }}
+                  public static Pen ControlText {{ get {{ return new Pen(SystemColors.ControlText); }} }}
+                  public static Pen WindowText {{ get {{ return new Pen(SystemColors.WindowText); }} }}
+                  public static Pen Highlight {{ get {{ return new Pen(SystemColors.Highlight); }} }}
+              }}
 
               public class BitmapData
-              {
-                  public int Width { get; set; }
-                  public int Height { get; set; }
-                  public int Stride { get; set; }
-                  public PixelFormat PixelFormat { get; set; }
-                  public IntPtr Scan0 { get; set; }
-                  public int Reserved { get; set; }
-              }
+              {{
+                  public int Width {{ get; set; }}
+                  public int Height {{ get; set; }}
+                  public int Stride {{ get; set; }}
+                  public PixelFormat PixelFormat {{ get; set; }}
+                  public IntPtr Scan0 {{ get; set; }}
+                  public int Reserved {{ get; set; }}
+              }}
 
               public class Image : IDisposable
-              {
-                  public int Width { get; protected set; }
-                  public int Height { get; protected set; }
-                  public Size Size { get { return new Size(Width, Height); } }
-                  public PixelFormat PixelFormat { get; protected set; }
-                  public float HorizontalResolution { get { return 96.0f; } }
-                  public float VerticalResolution { get { return 96.0f; } }
-                  public ImageFormat RawFormat { get { return ImageFormat.Png; } }
-                  public ColorPalette Palette { get; set; }
-                  public Guid[] FrameDimensionsList { get { return new Guid[] { FrameDimension.Time.Guid }; } }
+              {{
+                  public int Width {{ get; protected set; }}
+                  public int Height {{ get; protected set; }}
+                  public Size Size {{ get {{ return new Size(Width, Height); }} }}
+                  public PixelFormat PixelFormat {{ get; protected set; }}
+                  public float HorizontalResolution {{ get {{ return 96.0f; }} }}
+                  public float VerticalResolution {{ get {{ return 96.0f; }} }}
+                  public ImageFormat RawFormat {{ get {{ return ImageFormat.Png; }} }}
+                  public ColorPalette Palette {{ get; set; }}
+                  public Guid[] FrameDimensionsList {{ get {{ return new Guid[] {{ FrameDimension.Time.Guid }}; }} }}
 
                   protected Image()
-                  {
+                  {{
                       Palette = new ColorPalette();
-                  }
+                  }}
 
-                  public int GetFrameCount(FrameDimension dimension) { return 1; }
-                  public int SelectActiveFrame(FrameDimension dimension, int frameIndex) { return 0; }
-                  public static Image FromFile(string filename) { return new Bitmap(filename); }
-                  public static Image FromStream(Stream stream) { return new Bitmap(stream); }
-                  public void Save(string filename) { }
-                  public void Save(string filename, ImageFormat format) { }
-                  public void Save(Stream stream, ImageFormat format) { }
-                  public void RotateFlip(RotateFlipType rotateFlipType) { }
-                  public virtual object Clone() { return new Bitmap(Width, Height, PixelFormat); }
-                  public virtual void Dispose() { }
-              }
+                  public int GetFrameCount(FrameDimension dimension) {{ return 1; }}
+                  public int SelectActiveFrame(FrameDimension dimension, int frameIndex) {{ return 0; }}
+                  public static Image FromFile(string filename) {{ return new Bitmap(filename); }}
+                  public static Image FromStream(Stream stream) {{ return new Bitmap(stream); }}
+                  public void Save(string filename) {{ }}
+                  public void Save(string filename, ImageFormat format) {{ }}
+                  public void Save(Stream stream, ImageFormat format) {{ }}
+                  public void RotateFlip(RotateFlipType rotateFlipType) {{ }}
+                  public virtual object Clone() {{ return new Bitmap(Width, Height, PixelFormat); }}
+                  public virtual void Dispose() {{ }}
+              }}
 
               public class Bitmap : Image
-              {
+              {{
                   internal int[] Pixels;
                   private GCHandle _pin;
                   private bool _isPinned;
 
-                  public Bitmap(int width, int height) : this(width, height, PixelFormat.Format32bppArgb) { }
+                  public Bitmap(int width, int height) : this(width, height, PixelFormat.Format32bppArgb) {{ }}
                   public Bitmap(int width, int height, PixelFormat format)
-                  {
+                  {{
                       Width = width > 0 ? width : 1;
                       Height = height > 0 ? height : 1;
                       PixelFormat = PixelFormat.Format32bppArgb;
                       Pixels = new int[Width * Height];
-                  }
+                  }}
                   public Bitmap(int width, int height, int stride, PixelFormat format, IntPtr scan0) : this(width, height, format)
-                  {
+                  {{
                       if (scan0 != IntPtr.Zero)
-                      {
+                      {{
                           for (int y = 0; y < Height; y++)
-                          {
+                          {{
                               Marshal.Copy(IntPtr.Add(scan0, y * stride), Pixels, y * Width, Width);
-                          }
-                      }
-                  }
+                          }}
+                      }}
+                  }}
                   public Bitmap(Image original) : this(original != null ? original.Width : 1, original != null ? original.Height : 1)
-                  {
+                  {{
                       Bitmap b = original as Bitmap;
                       if (b != null && b.Pixels.Length == Pixels.Length)
                           Array.Copy(b.Pixels, Pixels, Pixels.Length);
-                  }
-                  public Bitmap(Image original, int width, int height) : this(width, height) { }
-                  public Bitmap(Image original, Size newSize) : this(newSize.Width, newSize.Height) { }
-                  public Bitmap(string filename) : this(1, 1) { }
-                  public Bitmap(Stream stream) : this(1, 1) { }
+                  }}
+                  public Bitmap(Image original, int width, int height) : this(width, height) {{ }}
+                  public Bitmap(Image original, Size newSize) : this(newSize.Width, newSize.Height) {{ }}
+                  public Bitmap(string filename) : this(1, 1) {{ }}
+                  public Bitmap(Stream stream) : this(1, 1) {{ }}
 
                   public Color GetPixel(int x, int y)
-                  {
+                  {{
                       if (x < 0 || y < 0 || x >= Width || y >= Height) return Color.Transparent;
                       return Color.FromArgb(Pixels[y * Width + x]);
-                  }
+                  }}
 
                   public void SetPixel(int x, int y, Color color)
-                  {
+                  {{
                       if (x < 0 || y < 0 || x >= Width || y >= Height) return;
                       Pixels[y * Width + x] = color.ToArgb();
-                  }
+                  }}
 
                   public BitmapData LockBits(Rectangle rect, ImageLockMode flags, PixelFormat format)
-                  {
+                  {{
                       if (!_isPinned)
-                      {
+                      {{
                           _pin = GCHandle.Alloc(Pixels, GCHandleType.Pinned);
                           _isPinned = true;
-                      }
+                      }}
                       int rx = System.Math.Max(0, System.Math.Min(rect.X, Width - 1));
                       int ry = System.Math.Max(0, System.Math.Min(rect.Y, Height - 1));
                       return new BitmapData
-                      {
+                      {{
                           Width = Width,
                           Height = Height,
                           Stride = Width * 4,
                           PixelFormat = PixelFormat.Format32bppArgb,
                           Scan0 = IntPtr.Add(_pin.AddrOfPinnedObject(), (ry * Width + rx) * 4)
-                      };
-                  }
+                      }};
+                  }}
 
                   public void UnlockBits(BitmapData bitmapdata)
-                  {
+                  {{
                       if (_isPinned)
-                      {
+                      {{
                           _pin.Free();
                           _isPinned = false;
-                      }
-                  }
+                      }}
+                  }}
 
                   public Bitmap Clone(Rectangle rect, PixelFormat format)
-                  {
+                  {{
                       int w = System.Math.Max(1, rect.Width);
                       int h = System.Math.Max(1, rect.Height);
                       var res = new Bitmap(w, h, format);
                       for (int y = 0; y < h; y++)
-                      {
+                      {{
                           int sy = rect.Y + y;
                           if (sy < 0 || sy >= Height) continue;
                           for (int x = 0; x < w; x++)
-                          {
+                          {{
                               int sx = rect.X + x;
                               if (sx >= 0 && sx < Width)
                                   res.Pixels[y * w + x] = Pixels[sy * Width + sx];
-                          }
-                      }
+                          }}
+                      }}
                       return res;
-                  }
+                  }}
 
                   public override void Dispose()
-                  {
+                  {{
                       if (_isPinned)
-                      {
+                      {{
                           _pin.Free();
                           _isPinned = false;
-                      }
-                  }
-              }
+                      }}
+                  }}
+              }}
 
               public class Graphics : IDisposable
-              {
+              {{
                   private readonly Bitmap _target;
-                  public TextRenderingHint TextRenderingHint { get; set; }
-                  public SmoothingMode SmoothingMode { get; set; }
-                  public InterpolationMode InterpolationMode { get; set; }
+                  private float _tx;
+                  private float _ty;
+                  private float _angleDeg;
+                  private float _sx = 1.0f;
+                  private float _sy = 1.0f;
 
-                  private Graphics(Bitmap target) { _target = target; }
+                  public TextRenderingHint TextRenderingHint {{ get; set; }}
+                  public SmoothingMode SmoothingMode {{ get; set; }}
+                  public InterpolationMode InterpolationMode {{ get; set; }}
+                  public PixelOffsetMode PixelOffsetMode {{ get; set; }}
+                  public CompositingMode CompositingMode {{ get; set; }}
+                  public CompositingQuality CompositingQuality {{ get; set; }}
+                  public Matrix Transform {{ get; set; }} = new Matrix();
+                  public Region Clip {{ get; set; }} = new Region();
+                  public RectangleF ClipBounds {{ get {{ return new RectangleF(0, 0, _target.Width, _target.Height); }} }}
+                  public float DpiX {{ get {{ return 96.0f; }} }}
+                  public float DpiY {{ get {{ return 96.0f; }} }}
+
+                  private Graphics(Bitmap target) {{ _target = target; }}
 
                   public static Graphics FromImage(Image image)
-                  {
+                  {{
                       var bmp = image as Bitmap ?? new Bitmap(1, 1);
                       return new Graphics(bmp);
-                  }
+                  }}
+
+                  private PointF Xform(float x, float y)
+                  {{
+                      float sx = x * _sx;
+                      float sy = y * _sy;
+                      if (_angleDeg != 0.0f)
+                      {{
+                          double rad = _angleDeg * System.Math.PI / 180.0;
+                          float c = (float)System.Math.Cos(rad);
+                          float s = (float)System.Math.Sin(rad);
+                          float rx = sx * c - sy * s;
+                          float ry = sx * s + sy * c;
+                          sx = rx;
+                          sy = ry;
+                      }}
+                      return new PointF(sx + _tx, sy + _ty);
+                  }}
+
+                  public void TranslateTransform(float dx, float dy) {{ _tx += dx; _ty += dy; }}
+                  public void TranslateTransform(float dx, float dy, MatrixOrder order) {{ TranslateTransform(dx, dy); }}
+                  public void RotateTransform(float angle) {{ _angleDeg += angle; }}
+                  public void RotateTransform(float angle, MatrixOrder order) {{ RotateTransform(angle); }}
+                  public void ScaleTransform(float sx, float sy) {{ _sx *= sx; _sy *= sy; }}
+                  public void ScaleTransform(float sx, float sy, MatrixOrder order) {{ ScaleTransform(sx, sy); }}
+                  public void MultiplyTransform(Matrix matrix) {{ }}
+                  public void MultiplyTransform(Matrix matrix, MatrixOrder order) {{ }}
+                  public void ResetTransform() {{ _tx = 0.0f; _ty = 0.0f; _angleDeg = 0.0f; _sx = 1.0f; _sy = 1.0f; }}
+                  public GraphicsState Save() {{ return new GraphicsState(); }}
+                  public void Restore(GraphicsState gstate) {{ }}
+                  public void SetClip(Rectangle rect) {{ }}
+                  public void SetClip(RectangleF rect) {{ }}
+                  public void SetClip(GraphicsPath path) {{ }}
+                  public void SetClip(Region region) {{ }}
+                  public void ResetClip() {{ }}
 
                   public void Clear(Color color)
-                  {
+                  {{
                       int c = color.ToArgb();
                       for (int i = 0; i < _target.Pixels.Length; i++)
                           _target.Pixels[i] = c;
-                  }
+                  }}
 
                   public SizeF MeasureString(string text, Font font)
-                  {
+                  {{
                       if (string.IsNullOrEmpty(text)) return new SizeF(1.0f, font != null ? font.Size * 1.2f : 12.0f);
                       float sz = font != null ? font.Size : 12.0f;
                       string[] lines = text.Split('\n');
@@ -796,47 +1049,47 @@ jobs:
                       for (int i = 0; i < lines.Length; i++)
                           if (lines[i].Length > maxLen) maxLen = lines[i].Length;
                       return new SizeF(maxLen * sz * 0.62f + 2.0f, lines.Length * sz * 1.3f + 2.0f);
-                  }
+                  }}
 
-                  public SizeF MeasureString(string text, Font font, int width) { return MeasureString(text, font); }
-                  public SizeF MeasureString(string text, Font font, SizeF layoutArea) { return MeasureString(text, font); }
-                  public SizeF MeasureString(string text, Font font, PointF origin, StringFormat stringFormat) { return MeasureString(text, font); }
-                  public SizeF MeasureString(string text, Font font, SizeF layoutArea, StringFormat stringFormat) { return MeasureString(text, font); }
-                  public SizeF MeasureString(string text, Font font, int width, StringFormat format) { return MeasureString(text, font); }
+                  public SizeF MeasureString(string text, Font font, int width) {{ return MeasureString(text, font); }}
+                  public SizeF MeasureString(string text, Font font, SizeF layoutArea) {{ return MeasureString(text, font); }}
+                  public SizeF MeasureString(string text, Font font, PointF origin, StringFormat stringFormat) {{ return MeasureString(text, font); }}
+                  public SizeF MeasureString(string text, Font font, SizeF layoutArea, StringFormat stringFormat) {{ return MeasureString(text, font); }}
+                  public SizeF MeasureString(string text, Font font, int width, StringFormat format) {{ return MeasureString(text, font); }}
                   public SizeF MeasureString(string text, Font font, SizeF layoutArea, StringFormat stringFormat, out int charactersFitted, out int linesFilled)
-                  {
+                  {{
                       charactersFitted = text != null ? text.Length : 0;
                       linesFilled = 1;
                       return MeasureString(text, font);
-                  }
+                  }}
 
                   public void DrawString(string s, Font font, Brush brush, float x, float y)
-                  {
+                  {{
                       DrawString(s, font, brush, new RectangleF(x, y, _target.Width, _target.Height), null);
-                  }
+                  }}
 
                   public void DrawString(string s, Font font, Brush brush, PointF point)
-                  {
+                  {{
                       DrawString(s, font, brush, point.X, point.Y);
-                  }
+                  }}
 
                   public void DrawString(string s, Font font, Brush brush, PointF point, StringFormat format)
-                  {
+                  {{
                       DrawString(s, font, brush, point.X, point.Y);
-                  }
+                  }}
 
                   public void DrawString(string s, Font font, Brush brush, float x, float y, StringFormat format)
-                  {
+                  {{
                       DrawString(s, font, brush, x, y);
-                  }
+                  }}
 
                   public void DrawString(string s, Font font, Brush brush, RectangleF layoutRectangle)
-                  {
+                  {{
                       DrawString(s, font, brush, layoutRectangle, null);
-                  }
+                  }}
 
                   public void DrawString(string s, Font font, Brush brush, RectangleF layoutRectangle, StringFormat format)
-                  {
+                  {{
                       if (string.IsNullOrEmpty(s)) return;
                       SolidBrush sb = brush as SolidBrush;
                       Color col = sb != null ? sb.Color : Color.White;
@@ -845,44 +1098,46 @@ jobs:
                       int scale = System.Math.Max(1, (int)System.Math.Round(sz / 8.0f));
                       int advance = 6 * scale;
                       int lineH = 9 * scale;
-                      int cx = (int)System.Math.Round(layoutRectangle.X);
-                      int cy = (int)System.Math.Round(layoutRectangle.Y);
+                      PointF org = Xform(layoutRectangle.X, layoutRectangle.Y);
+                      int startX = (int)System.Math.Round(org.X);
+                      int cx = startX;
+                      int cy = (int)System.Math.Round(org.Y);
 
                       for (int idx = 0; idx < s.Length; idx++)
-                      {
+                      {{
                           char ch = s[idx];
                           if (ch == '\r') continue;
                           if (ch == '\n')
-                          {
-                              cx = (int)System.Math.Round(layoutRectangle.X);
+                          {{
+                              cx = startX;
                               cy += lineH;
                               continue;
-                          }
+                          }}
                           if (ch != ' ')
-                          {
+                          {{
                               uint bits = GetGlyph5x7(ch);
                               for (int row = 0; row < 7; row++)
-                              {
+                              {{
                                   for (int colIdx = 0; colIdx < 5; colIdx++)
-                                  {
+                                  {{
                                       int bitPos = (6 - row) * 5 + (4 - colIdx);
                                       if (((bits >> bitPos) & 1u) != 0)
-                                      {
+                                      {{
                                           for (int dy = 0; dy < scale; dy++)
                                               for (int dx = 0; dx < scale; dx++)
                                                   _target.SetPixel(cx + colIdx * scale + dx, cy + row * scale + dy, Color.FromArgb(argb));
-                                      }
-                                  }
-                              }
-                          }
+                                      }}
+                                  }}
+                              }}
+                          }}
                           cx += advance;
-                      }
-                  }
+                      }}
+                  }}
 
                   private static uint GetGlyph5x7(char c)
-                  {
+                  {{
                       switch (char.ToUpperInvariant(c))
-                      {
+                      {{
                           case '0': return 0x0E8C62E;
                           case '1': return 0x046211F;
                           case '2': return 0x0E88C9F;
@@ -933,141 +1188,374 @@ jobs:
                           case '=': return 0x003C0F0;
                           case '%': return 0x1991333;
                           default:  return 0x1F8C63F;
-                      }
-                  }
+                      }}
+                  }}
+
+                  private static Color BrushColor(Brush brush)
+                  {{
+                      SolidBrush sb = brush as SolidBrush;
+                      return sb != null ? sb.Color : Color.White;
+                  }}
+
+                  private void PlotLine(float x1, float y1, float x2, float y2, Color col, float width)
+                  {{
+                      PointF p1 = Xform(x1, y1);
+                      PointF p2 = Xform(x2, y2);
+                      int ix0 = (int)System.Math.Round(p1.X);
+                      int iy0 = (int)System.Math.Round(p1.Y);
+                      int ix1 = (int)System.Math.Round(p2.X);
+                      int iy1 = (int)System.Math.Round(p2.Y);
+                      int r = System.Math.Max(0, (int)System.Math.Round((width - 1.0f) * 0.5f));
+                      int dx = System.Math.Abs(ix1 - ix0);
+                      int dy = System.Math.Abs(iy1 - iy0);
+                      int sx = ix0 < ix1 ? 1 : -1;
+                      int sy = iy0 < iy1 ? 1 : -1;
+                      int err = dx - dy;
+                      while (true)
+                      {{
+                          for (int oy = -r; oy <= r; oy++)
+                              for (int ox = -r; ox <= r; ox++)
+                                  _target.SetPixel(ix0 + ox, iy0 + oy, col);
+                          if (ix0 == ix1 && iy0 == iy1) break;
+                          int e2 = 2 * err;
+                          if (e2 > -dy) {{ err -= dy; ix0 += sx; }}
+                          if (e2 < dx) {{ err += dx; iy0 += sy; }}
+                      }}
+                  }}
 
                   public void FillRectangle(Brush brush, float x, float y, float width, float height)
-                  {
-                      SolidBrush sb = brush as SolidBrush;
-                      Color col = sb != null ? sb.Color : Color.White;
-                      int x0 = (int)System.Math.Round(x);
-                      int y0 = (int)System.Math.Round(y);
-                      int x1 = (int)System.Math.Round(x + width);
-                      int y1 = (int)System.Math.Round(y + height);
+                  {{
+                      Color col = BrushColor(brush);
+                      PointF p0 = Xform(x, y);
+                      PointF p1 = Xform(x + width, y + height);
+                      int x0 = (int)System.Math.Round(System.Math.Min(p0.X, p1.X));
+                      int y0 = (int)System.Math.Round(System.Math.Min(p0.Y, p1.Y));
+                      int x1 = (int)System.Math.Round(System.Math.Max(p0.X, p1.X));
+                      int y1 = (int)System.Math.Round(System.Math.Max(p0.Y, p1.Y));
                       for (int py = y0; py < y1; py++)
                           for (int px = x0; px < x1; px++)
                               _target.SetPixel(px, py, col);
-                  }
-                  public void FillRectangle(Brush brush, Rectangle rect) { FillRectangle(brush, rect.X, rect.Y, rect.Width, rect.Height); }
-                  public void FillRectangle(Brush brush, RectangleF rect) { FillRectangle(brush, rect.X, rect.Y, rect.Width, rect.Height); }
-                  public void FillRectangle(Brush brush, int x, int y, int width, int height) { FillRectangle(brush, (float)x, (float)y, (float)width, (float)height); }
-                  public void DrawRectangle(Pen pen, float x, float y, float width, float height) { }
-                  public void DrawRectangle(Pen pen, int x, int y, int width, int height) { }
-                  public void DrawRectangle(Pen pen, Rectangle rect) { }
-                  public void DrawLine(Pen pen, float x1, float y1, float x2, float y2) { }
-                  public void DrawLine(Pen pen, int x1, int y1, int x2, int y2) { }
+                  }}
+                  public void FillRectangle(Brush brush, Rectangle rect) {{ FillRectangle(brush, rect.X, rect.Y, rect.Width, rect.Height); }}
+                  public void FillRectangle(Brush brush, RectangleF rect) {{ FillRectangle(brush, rect.X, rect.Y, rect.Width, rect.Height); }}
+                  public void FillRectangle(Brush brush, int x, int y, int width, int height) {{ FillRectangle(brush, (float)x, (float)y, (float)width, (float)height); }}
+                  public void FillRectangles(Brush brush, Rectangle[] rects) {{ if (rects != null) foreach (var r in rects) FillRectangle(brush, r); }}
+                  public void FillRectangles(Brush brush, RectangleF[] rects) {{ if (rects != null) foreach (var r in rects) FillRectangle(brush, r); }}
+
+                  public void DrawRectangle(Pen pen, float x, float y, float width, float height)
+                  {{
+                      if (pen == null) return;
+                      PlotLine(x, y, x + width, y, pen.Color, pen.Width);
+                      PlotLine(x + width, y, x + width, y + height, pen.Color, pen.Width);
+                      PlotLine(x + width, y + height, x, y + height, pen.Color, pen.Width);
+                      PlotLine(x, y + height, x, y, pen.Color, pen.Width);
+                  }}
+                  public void DrawRectangle(Pen pen, int x, int y, int width, int height) {{ DrawRectangle(pen, (float)x, (float)y, (float)width, (float)height); }}
+                  public void DrawRectangle(Pen pen, Rectangle rect) {{ DrawRectangle(pen, rect.X, rect.Y, rect.Width, rect.Height); }}
+                  public void DrawRectangles(Pen pen, Rectangle[] rects) {{ if (rects != null) foreach (var r in rects) DrawRectangle(pen, r); }}
+                  public void DrawRectangles(Pen pen, RectangleF[] rects) {{ if (rects != null) foreach (var r in rects) DrawRectangle(pen, r.X, r.Y, r.Width, r.Height); }}
+
+                  public void DrawLine(Pen pen, float x1, float y1, float x2, float y2)
+                  {{
+                      if (pen != null) PlotLine(x1, y1, x2, y2, pen.Color, pen.Width);
+                  }}
+                  public void DrawLine(Pen pen, int x1, int y1, int x2, int y2) {{ DrawLine(pen, (float)x1, (float)y1, (float)x2, (float)y2); }}
+                  public void DrawLine(Pen pen, Point pt1, Point pt2) {{ DrawLine(pen, (float)pt1.X, (float)pt1.Y, (float)pt2.X, (float)pt2.Y); }}
+                  public void DrawLine(Pen pen, PointF pt1, PointF pt2) {{ DrawLine(pen, pt1.X, pt1.Y, pt2.X, pt2.Y); }}
+
+                  public void DrawLines(Pen pen, Point[] points)
+                  {{
+                      if (pen == null || points == null || points.Length < 2) return;
+                      for (int i = 0; i < points.Length - 1; i++)
+                          DrawLine(pen, points[i], points[i + 1]);
+                  }}
+                  public void DrawLines(Pen pen, PointF[] points)
+                  {{
+                      if (pen == null || points == null || points.Length < 2) return;
+                      for (int i = 0; i < points.Length - 1; i++)
+                          DrawLine(pen, points[i], points[i + 1]);
+                  }}
+
+                  public void FillEllipse(Brush brush, float x, float y, float width, float height)
+                  {{
+                      if (brush == null || width <= 0 || height <= 0) return;
+                      Color col = BrushColor(brush);
+                      PointF c = Xform(x + width * 0.5f, y + height * 0.5f);
+                      float rx = System.Math.Abs(width * _sx * 0.5f);
+                      float ry = System.Math.Abs(height * _sy * 0.5f);
+                      if (rx < 0.5f || ry < 0.5f) return;
+                      int x0 = (int)System.Math.Floor(c.X - rx);
+                      int y0 = (int)System.Math.Floor(c.Y - ry);
+                      int x1 = (int)System.Math.Ceiling(c.X + rx);
+                      int y1 = (int)System.Math.Ceiling(c.Y + ry);
+                      for (int py = y0; py <= y1; py++)
+                      {{
+                          float ny = (py - c.Y) / ry;
+                          for (int px = x0; px <= x1; px++)
+                          {{
+                              float nx = (px - c.X) / rx;
+                              if (nx * nx + ny * ny <= 1.0f)
+                                  _target.SetPixel(px, py, col);
+                          }}
+                      }}
+                  }}
+                  public void FillEllipse(Brush brush, int x, int y, int width, int height) {{ FillEllipse(brush, (float)x, (float)y, (float)width, (float)height); }}
+                  public void FillEllipse(Brush brush, Rectangle rect) {{ FillEllipse(brush, rect.X, rect.Y, rect.Width, rect.Height); }}
+                  public void FillEllipse(Brush brush, RectangleF rect) {{ FillEllipse(brush, rect.X, rect.Y, rect.Width, rect.Height); }}
+
+                  public void DrawEllipse(Pen pen, float x, float y, float width, float height)
+                  {{
+                      if (pen == null || width <= 0 || height <= 0) return;
+                      float cx = x + width * 0.5f;
+                      float cy = y + height * 0.5f;
+                      float rx = width * 0.5f;
+                      float ry = height * 0.5f;
+                      const int segs = 24;
+                      for (int i = 0; i < segs; i++)
+                      {{
+                          double a0 = 2.0 * System.Math.PI * i / segs;
+                          double a1 = 2.0 * System.Math.PI * (i + 1) / segs;
+                          PlotLine(cx + rx * (float)System.Math.Cos(a0), cy + ry * (float)System.Math.Sin(a0),
+                                   cx + rx * (float)System.Math.Cos(a1), cy + ry * (float)System.Math.Sin(a1),
+                                   pen.Color, pen.Width);
+                      }}
+                  }}
+                  public void DrawEllipse(Pen pen, int x, int y, int width, int height) {{ DrawEllipse(pen, (float)x, (float)y, (float)width, (float)height); }}
+                  public void DrawEllipse(Pen pen, Rectangle rect) {{ DrawEllipse(pen, rect.X, rect.Y, rect.Width, rect.Height); }}
+                  public void DrawEllipse(Pen pen, RectangleF rect) {{ DrawEllipse(pen, rect.X, rect.Y, rect.Width, rect.Height); }}
+
+                  public void DrawPolygon(Pen pen, Point[] points)
+                  {{
+                      if (pen == null || points == null || points.Length < 2) return;
+                      DrawLines(pen, points);
+                      DrawLine(pen, points[points.Length - 1], points[0]);
+                  }}
+                  public void DrawPolygon(Pen pen, PointF[] points)
+                  {{
+                      if (pen == null || points == null || points.Length < 2) return;
+                      DrawLines(pen, points);
+                      DrawLine(pen, points[points.Length - 1], points[0]);
+                  }}
+
+                  public void FillPolygon(Brush brush, PointF[] points)
+                  {{
+                      if (brush == null || points == null || points.Length < 3) return;
+                      Color col = BrushColor(brush);
+                      PointF[] pts = new PointF[points.Length];
+                      float minY = float.MaxValue, maxY = float.MinValue;
+                      for (int i = 0; i < points.Length; i++)
+                      {{
+                          pts[i] = Xform(points[i].X, points[i].Y);
+                          if (pts[i].Y < minY) minY = pts[i].Y;
+                          if (pts[i].Y > maxY) maxY = pts[i].Y;
+                      }}
+                      int yStart = System.Math.Max(0, (int)System.Math.Floor(minY));
+                      int yEnd = System.Math.Min(_target.Height - 1, (int)System.Math.Ceiling(maxY));
+                      float[] nodes = new float[pts.Length];
+                      for (int y = yStart; y <= yEnd; y++)
+                      {{
+                          float fy = y + 0.5f;
+                          int count = 0;
+                          int j = pts.Length - 1;
+                          for (int i = 0; i < pts.Length; i++)
+                          {{
+                              if ((pts[i].Y < fy && pts[j].Y >= fy) || (pts[j].Y < fy && pts[i].Y >= fy))
+                              {{
+                                  nodes[count++] = pts[i].X + (fy - pts[i].Y) / (pts[j].Y - pts[i].Y) * (pts[j].X - pts[i].X);
+                              }}
+                              j = i;
+                          }}
+                          Array.Sort(nodes, 0, count);
+                          for (int i = 0; i + 1 < count; i += 2)
+                          {{
+                              int xStart = System.Math.Max(0, (int)System.Math.Round(nodes[i]));
+                              int xEnd = System.Math.Min(_target.Width - 1, (int)System.Math.Round(nodes[i + 1]));
+                              for (int x = xStart; x <= xEnd; x++)
+                                  _target.SetPixel(x, y, col);
+                          }}
+                      }}
+                  }}
+                  public void FillPolygon(Brush brush, PointF[] points, FillMode fillMode) {{ FillPolygon(brush, points); }}
+                  public void FillPolygon(Brush brush, Point[] points)
+                  {{
+                      if (points == null) return;
+                      PointF[] pf = new PointF[points.Length];
+                      for (int i = 0; i < points.Length; i++) pf[i] = new PointF(points[i].X, points[i].Y);
+                      FillPolygon(brush, pf);
+                  }}
+                  public void FillPolygon(Brush brush, Point[] points, FillMode fillMode) {{ FillPolygon(brush, points); }}
+
+                  public void DrawCurve(Pen pen, PointF[] points) {{ DrawLines(pen, points); }}
+                  public void DrawCurve(Pen pen, Point[] points) {{ DrawLines(pen, points); }}
+                  public void DrawCurve(Pen pen, PointF[] points, float tension) {{ DrawLines(pen, points); }}
+                  public void DrawCurve(Pen pen, Point[] points, float tension) {{ DrawLines(pen, points); }}
+                  public void DrawCurve(Pen pen, PointF[] points, int offset, int numberOfSegments)
+                  {{
+                      if (pen == null || points == null) return;
+                      int end = System.Math.Min(points.Length - 1, offset + numberOfSegments);
+                      for (int i = System.Math.Max(0, offset); i < end; i++)
+                          DrawLine(pen, points[i], points[i + 1]);
+                  }}
+                  public void DrawCurve(Pen pen, Point[] points, int offset, int numberOfSegments)
+                  {{
+                      if (pen == null || points == null) return;
+                      int end = System.Math.Min(points.Length - 1, offset + numberOfSegments);
+                      for (int i = System.Math.Max(0, offset); i < end; i++)
+                          DrawLine(pen, points[i], points[i + 1]);
+                  }}
+                  public void DrawCurve(Pen pen, PointF[] points, int offset, int numberOfSegments, float tension) {{ DrawCurve(pen, points, offset, numberOfSegments); }}
+                  public void DrawCurve(Pen pen, Point[] points, int offset, int numberOfSegments, float tension) {{ DrawCurve(pen, points, offset, numberOfSegments); }}
+
+                  public void DrawClosedCurve(Pen pen, PointF[] points) {{ DrawPolygon(pen, points); }}
+                  public void DrawClosedCurve(Pen pen, Point[] points) {{ DrawPolygon(pen, points); }}
+                  public void DrawClosedCurve(Pen pen, PointF[] points, float tension, FillMode fillmode) {{ DrawPolygon(pen, points); }}
+                  public void DrawClosedCurve(Pen pen, Point[] points, float tension, FillMode fillmode) {{ DrawPolygon(pen, points); }}
+                  public void FillClosedCurve(Brush brush, PointF[] points) {{ FillPolygon(brush, points); }}
+                  public void FillClosedCurve(Brush brush, Point[] points) {{ FillPolygon(brush, points); }}
+                  public void FillClosedCurve(Brush brush, PointF[] points, FillMode fillmode) {{ FillPolygon(brush, points); }}
+                  public void FillClosedCurve(Brush brush, Point[] points, FillMode fillmode) {{ FillPolygon(brush, points); }}
+                  public void FillClosedCurve(Brush brush, PointF[] points, FillMode fillmode, float tension) {{ FillPolygon(brush, points); }}
+                  public void FillClosedCurve(Brush brush, Point[] points, FillMode fillmode, float tension) {{ FillPolygon(brush, points); }}
+
+                  public void DrawArc(Pen pen, float x, float y, float width, float height, float startAngle, float sweepAngle) {{ DrawEllipse(pen, x, y, width, height); }}
+                  public void DrawArc(Pen pen, int x, int y, int width, int height, int startAngle, int sweepAngle) {{ DrawEllipse(pen, x, y, width, height); }}
+                  public void DrawArc(Pen pen, Rectangle rect, float startAngle, float sweepAngle) {{ DrawEllipse(pen, rect); }}
+                  public void DrawArc(Pen pen, RectangleF rect, float startAngle, float sweepAngle) {{ DrawEllipse(pen, rect); }}
+                  public void DrawPie(Pen pen, float x, float y, float width, float height, float startAngle, float sweepAngle) {{ DrawEllipse(pen, x, y, width, height); }}
+                  public void DrawPie(Pen pen, int x, int y, int width, int height, int startAngle, int sweepAngle) {{ DrawEllipse(pen, x, y, width, height); }}
+                  public void DrawPie(Pen pen, Rectangle rect, float startAngle, float sweepAngle) {{ DrawEllipse(pen, rect); }}
+                  public void DrawPie(Pen pen, RectangleF rect, float startAngle, float sweepAngle) {{ DrawEllipse(pen, rect); }}
+                  public void FillPie(Brush brush, float x, float y, float width, float height, float startAngle, float sweepAngle) {{ FillEllipse(brush, x, y, width, height); }}
+                  public void FillPie(Brush brush, int x, int y, int width, int height, int startAngle, int sweepAngle) {{ FillEllipse(brush, x, y, width, height); }}
+                  public void FillPie(Brush brush, Rectangle rect, float startAngle, float sweepAngle) {{ FillEllipse(brush, rect); }}
+                  public void DrawBezier(Pen pen, float x1, float y1, float x2, float y2, float x3, float y3, float x4, float y4) {{ DrawLine(pen, x1, y1, x4, y4); }}
+                  public void DrawBezier(Pen pen, Point pt1, Point pt2, Point pt3, Point pt4) {{ DrawLine(pen, pt1, pt4); }}
+                  public void DrawBezier(Pen pen, PointF pt1, PointF pt2, PointF pt3, PointF pt4) {{ DrawLine(pen, pt1, pt4); }}
+                  public void DrawBeziers(Pen pen, Point[] points) {{ DrawLines(pen, points); }}
+                  public void DrawBeziers(Pen pen, PointF[] points) {{ DrawLines(pen, points); }}
+
+                  public void DrawPath(Pen pen, GraphicsPath path)
+                  {{
+                      if (pen == null || path == null) return;
+                      foreach (var fig in path.Figures) DrawLines(pen, fig);
+                  }}
+                  public void FillPath(Brush brush, GraphicsPath path)
+                  {{
+                      if (brush == null || path == null) return;
+                      foreach (var fig in path.Figures) FillPolygon(brush, fig);
+                  }}
 
                   private void BlitBitmap(Image image, Rectangle destRect, int srcX, int srcY, int srcWidth, int srcHeight)
-                  {
+                  {{
                       Bitmap src = image as Bitmap;
                       if (src == null || destRect.Width <= 0 || destRect.Height <= 0 || srcWidth <= 0 || srcHeight <= 0)
                           return;
                       for (int dy = 0; dy < destRect.Height; dy++)
-                      {
+                      {{
                           int py = destRect.Y + dy;
                           if (py < 0 || py >= _target.Height) continue;
                           int sy = srcY + (int)((long)dy * srcHeight / destRect.Height);
                           if (sy < 0 || sy >= src.Height) continue;
                           for (int dx = 0; dx < destRect.Width; dx++)
-                          {
+                          {{
                               int px = destRect.X + dx;
                               if (px < 0 || px >= _target.Width) continue;
                               int sx = srcX + (int)((long)dx * srcWidth / destRect.Width);
                               if (sx >= 0 && sx < src.Width)
                                   _target.Pixels[py * _target.Width + px] = src.Pixels[sy * src.Width + sx];
-                          }
-                      }
-                  }
+                          }}
+                      }}
+                  }}
 
                   public void DrawImage(Image image, int x, int y)
-                  {
+                  {{
                       if (image != null) BlitBitmap(image, new Rectangle(x, y, image.Width, image.Height), 0, 0, image.Width, image.Height);
-                  }
+                  }}
                   public void DrawImage(Image image, float x, float y)
-                  {
+                  {{
                       DrawImage(image, (int)System.Math.Round(x), (int)System.Math.Round(y));
-                  }
+                  }}
                   public void DrawImage(Image image, Point point)
-                  {
+                  {{
                       DrawImage(image, point.X, point.Y);
-                  }
+                  }}
                   public void DrawImage(Image image, PointF point)
-                  {
+                  {{
                       DrawImage(image, point.X, point.Y);
-                  }
+                  }}
                   public void DrawImage(Image image, int x, int y, int width, int height)
-                  {
+                  {{
                       if (image != null) BlitBitmap(image, new Rectangle(x, y, width, height), 0, 0, image.Width, image.Height);
-                  }
+                  }}
                   public void DrawImage(Image image, float x, float y, float width, float height)
-                  {
+                  {{
                       DrawImage(image, (int)System.Math.Round(x), (int)System.Math.Round(y), (int)System.Math.Round(width), (int)System.Math.Round(height));
-                  }
+                  }}
                   public void DrawImage(Image image, Rectangle destRect)
-                  {
+                  {{
                       if (image != null) BlitBitmap(image, destRect, 0, 0, image.Width, image.Height);
-                  }
+                  }}
                   public void DrawImage(Image image, RectangleF destRect)
-                  {
+                  {{
                       DrawImage(image, Rectangle.Round(destRect));
-                  }
+                  }}
                   public void DrawImage(Image image, int x, int y, Rectangle srcRect, GraphicsUnit srcUnit)
-                  {
+                  {{
                       BlitBitmap(image, new Rectangle(x, y, srcRect.Width, srcRect.Height), srcRect.X, srcRect.Y, srcRect.Width, srcRect.Height);
-                  }
+                  }}
                   public void DrawImage(Image image, float x, float y, RectangleF srcRect, GraphicsUnit srcUnit)
-                  {
+                  {{
                       DrawImage(image, (int)System.Math.Round(x), (int)System.Math.Round(y), Rectangle.Round(srcRect), srcUnit);
-                  }
+                  }}
                   public void DrawImage(Image image, Rectangle destRect, Rectangle srcRect, GraphicsUnit srcUnit)
-                  {
+                  {{
                       BlitBitmap(image, destRect, srcRect.X, srcRect.Y, srcRect.Width, srcRect.Height);
-                  }
+                  }}
                   public void DrawImage(Image image, RectangleF destRect, RectangleF srcRect, GraphicsUnit srcUnit)
-                  {
+                  {{
                       DrawImage(image, Rectangle.Round(destRect), Rectangle.Round(srcRect), srcUnit);
-                  }
+                  }}
                   public void DrawImage(Image image, Rectangle destRect, int srcX, int srcY, int srcWidth, int srcHeight, GraphicsUnit srcUnit)
-                  {
+                  {{
                       BlitBitmap(image, destRect, srcX, srcY, srcWidth, srcHeight);
-                  }
+                  }}
                   public void DrawImage(Image image, Rectangle destRect, float srcX, float srcY, float srcWidth, float srcHeight, GraphicsUnit srcUnit)
-                  {
+                  {{
                       BlitBitmap(image, destRect, (int)System.Math.Round(srcX), (int)System.Math.Round(srcY), (int)System.Math.Round(srcWidth), (int)System.Math.Round(srcHeight));
-                  }
+                  }}
                   public void DrawImage(Image image, Rectangle destRect, int srcX, int srcY, int srcWidth, int srcHeight, GraphicsUnit srcUnit, ImageAttributes imageAttr)
-                  {
+                  {{
                       BlitBitmap(image, destRect, srcX, srcY, srcWidth, srcHeight);
-                  }
+                  }}
                   public void DrawImage(Image image, Rectangle destRect, float srcX, float srcY, float srcWidth, float srcHeight, GraphicsUnit srcUnit, ImageAttributes imageAttr)
-                  {
+                  {{
                       DrawImage(image, destRect, srcX, srcY, srcWidth, srcHeight, srcUnit);
-                  }
+                  }}
                   public void DrawImage(Image image, Point[] destPoints)
-                  {
+                  {{
                       if (destPoints != null && destPoints.Length >= 3 && image != null)
                           BlitBitmap(image, new Rectangle(destPoints[0].X, destPoints[0].Y, destPoints[1].X - destPoints[0].X, destPoints[2].Y - destPoints[0].Y), 0, 0, image.Width, image.Height);
-                  }
+                  }}
                   public void DrawImage(Image image, PointF[] destPoints)
-                  {
+                  {{
                       if (destPoints != null && destPoints.Length >= 3 && image != null)
                           BlitBitmap(image, new Rectangle((int)destPoints[0].X, (int)destPoints[0].Y, (int)(destPoints[1].X - destPoints[0].X), (int)(destPoints[2].Y - destPoints[0].Y)), 0, 0, image.Width, image.Height);
-                  }
+                  }}
                   public void DrawImage(Image image, Point[] destPoints, Rectangle srcRect, GraphicsUnit srcUnit)
-                  {
+                  {{
                       if (destPoints != null && destPoints.Length >= 3)
                           BlitBitmap(image, new Rectangle(destPoints[0].X, destPoints[0].Y, destPoints[1].X - destPoints[0].X, destPoints[2].Y - destPoints[0].Y), srcRect.X, srcRect.Y, srcRect.Width, srcRect.Height);
-                  }
+                  }}
                   public void DrawImage(Image image, PointF[] destPoints, RectangleF srcRect, GraphicsUnit srcUnit)
-                  {
+                  {{
                       if (destPoints != null && destPoints.Length >= 3)
                           BlitBitmap(image, new Rectangle((int)destPoints[0].X, (int)destPoints[0].Y, (int)(destPoints[1].X - destPoints[0].X), (int)(destPoints[2].Y - destPoints[0].Y)), (int)srcRect.X, (int)srcRect.Y, (int)srcRect.Width, (int)srcRect.Height);
-                  }
+                  }}
 
-                  public void Flush() { }
-                  public void Dispose() { }
-              }
-          }
+                  public void Flush() {{ }}
+                  public void Dispose() {{ }}
+              }}
+          }}
           '''
           open('src-openbve/source/OpenBveApi/AndroidGdiShim.cs', 'w', encoding='utf-8').write(gdi_shim_cs)
 
@@ -1083,9 +1571,14 @@ jobs:
               'Font', 'FontFamily', 'FontStyle', 'GraphicsUnit',
               'StringFormat', 'StringFormatFlags', 'StringAlignment', 'StringTrimming',
               'Bitmap', 'Image', 'Graphics', 'Brush', 'SolidBrush', 'Brushes',
-              'Pen', 'Pens', 'BitmapData', 'ImageLockMode', 'RotateFlipType',
+              'SystemBrushes', 'TextureBrush', 'HatchBrush', 'HatchStyle',
+              'LinearGradientBrush', 'LinearGradientMode',
+              'Pen', 'Pens', 'SystemPens', 'BitmapData', 'ImageLockMode', 'RotateFlipType',
               'FrameDimension', 'ColorPalette', 'ImageAttributes', 'TextRenderingHint',
-              'SmoothingMode', 'InterpolationMode'
+              'SmoothingMode', 'InterpolationMode', 'PixelOffsetMode',
+              'CompositingMode', 'CompositingQuality', 'FillMode',
+              'DashStyle', 'LineCap', 'LineJoin', 'Matrix', 'MatrixOrder',
+              'GraphicsState', 'GraphicsPath', 'Region'
           ]
 
           def strip_sync_names(code):
@@ -1165,15 +1658,14 @@ jobs:
 
               patched = re.sub(r'\busing\s+System\.Drawing\.(?:Imaging|Drawing2D|Text)\s*;', 'using OpenBveApi.GdiShim;', patched)
               patched = re.sub(r'\bSystem\.Drawing\.Imaging\.(BitmapData|ImageLockMode|PixelFormat|ImageFormat|FrameDimension|ColorPalette|ImageAttributes)\b', r'OpenBveApi.GdiShim.\1', patched)
-              patched = re.sub(r'\bSystem\.Drawing\.Drawing2D\.(SmoothingMode|InterpolationMode)\b', r'OpenBveApi.GdiShim.\1', patched)
+              patched = re.sub(r'\bSystem\.Drawing\.Drawing2D\.(SmoothingMode|InterpolationMode|PixelOffsetMode|CompositingMode|CompositingQuality|FillMode|DashStyle|LineCap|LineJoin|Matrix|MatrixOrder|GraphicsState|GraphicsPath|LinearGradientBrush|LinearGradientMode|HatchBrush|HatchStyle)\b', r'OpenBveApi.GdiShim.\1', patched)
               patched = re.sub(r'\bSystem\.Drawing\.Text\.TextRenderingHint\b', 'OpenBveApi.GdiShim.TextRenderingHint', patched)
-              patched = re.sub(r'\bSystem\.Drawing\.(Font|FontFamily|FontStyle|GraphicsUnit|StringFormat|StringFormatFlags|StringAlignment|StringTrimming|Bitmap|Image|Graphics|Brush|SolidBrush|Brushes|Pen|Pens|RotateFlipType)\b', r'OpenBveApi.GdiShim.\1', patched)
+              patched = re.sub(r'\bSystem\.Drawing\.(Font|FontFamily|FontStyle|GraphicsUnit|StringFormat|StringFormatFlags|StringAlignment|StringTrimming|Bitmap|Image|Graphics|Brush|SolidBrush|Brushes|SystemBrushes|TextureBrush|Pen|Pens|SystemPens|RotateFlipType|Region)\b', r'OpenBveApi.GdiShim.\1', patched)
               patched = re.sub(r'(?<!GdiShim\.)\bPixelFormat\.(Format\w+|Undefined|DontCare|Canonical|Extended|Gdi|Alpha|PAlpha|Indexed|Max)\b', r'OpenBveApi.GdiShim.PixelFormat.\1', patched)
               patched = re.sub(r'(?<!GdiShim\.)\bImageFormat\.(Png|Bmp|Jpeg|Gif|Tiff|MemoryBmp)\b', r'OpenBveApi.GdiShim.ImageFormat.\1', patched)
               patched = re.sub(r'(?<!GdiShim\.)\bRotateFlipType\.(Rotate\w+)\b', r'OpenBveApi.GdiShim.RotateFlipType.\1', patched)
               patched = re.sub(r'(?<!GdiShim\.)\bFrameDimension\.(Time|Resolution|Page)\b', r'OpenBveApi.GdiShim.FrameDimension.\1', patched)
 
-              # Hapus duplikat using OpenBveApi.GdiShim; agar bebas warning CS0105
               seen_shim_using = False
               dedup_lines = []
               for line in patched.splitlines(True):

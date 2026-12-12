@@ -879,7 +879,7 @@ jobs:
 
               public class Bitmap : Image
               {{
-                  internal int[] Pixels;
+                  public int[] Pixels;
                   private GCHandle _pin;
                   private bool _isPinned;
 
@@ -1715,7 +1715,7 @@ jobs:
           fonts_ctor_args = f"{host_member}, this, \"SansSerif\""
           if fonts_cs_files:
               fsrc = open(fonts_cs_files[0], encoding='utf-8', errors='ignore').read()
-              m_fctor = re.search(r'public\s+Fonts\s*\(([^)]*)\)', fsrc)
+              m_fctor = re.search(r'(?:public|internal)\s+Fonts\s*\(([^)]*)\)', fsrc)
               if m_fctor:
                   fargs = []
                   for p in [x.strip() for x in m_fctor.group(1).split(',') if x.strip()]:
@@ -1731,7 +1731,7 @@ jobs:
 
           for ogl_str_cs in glob.glob('src-openbve/source/LibRender2/**/OpenGlString.cs', recursive=True):
               ssrc = open(ogl_str_cs, encoding='utf-8', errors='ignore').read()
-              m_sctor = re.search(r'public\s+OpenGlString\s*\(\s*BaseRenderer\s+(\w+)\s*\)', ssrc)
+              m_sctor = re.search(r'(?:public|internal|protected|private)\s+OpenGlString\s*\(\s*BaseRenderer\s+(\w+)\s*\)', ssrc)
               if m_sctor:
                   rparam = m_sctor.group(1)
                   ssrc_new = re.sub(
@@ -1746,7 +1746,7 @@ jobs:
               bsrc = open(br_cs, encoding='utf-8', errors='ignore').read()
               bsrc_new = re.sub(
                   r'(public\s+(?:virtual\s+)?void\s+Initialize\s*\(\s*\)\s*\{)',
-                  rf'\1\n            if (this.Fonts == null) {{ try {{ this.Fonts = new LibRender2.Text.Fonts({fonts_ctor_args}); }} catch {{ }} }}',
+                  rf'\1\n            if (this.Fonts == null) {{ try {{ this.Fonts = new LibRender2.Text.Fonts({fonts_ctor_args}); }} catch (System.Exception fex) {{ System.Console.WriteLine("Fonts init warning: " + fex); }} }}',
                   bsrc,
                   count=1
               )
@@ -1902,6 +1902,58 @@ jobs:
                   return sb.ToString();
               }
 
+              static string BuildRegisterTextureOverrides(Type hostType)
+              {
+                  var sb = new StringBuilder();
+                  const BindingFlags flags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance;
+
+                  foreach (var m in hostType.GetMethods(flags))
+                  {
+                      if (m.Name != "RegisterTexture" || !m.IsVirtual || m.IsAbstract) continue;
+                      var ps = m.GetParameters();
+                      Console.WriteLine($"[HostInterface] virtual RegisterTexture({string.Join(", ", ps.Select(p => p.ParameterType.Name + " " + p.Name))})");
+                      string access = m.IsPublic ? "public" : "protected";
+                      string retType = FormatType(m.ReturnType);
+                      string paramDecl = string.Join(", ", ps.Select(p => $"{FormatType(p.ParameterType)} @{p.Name}"));
+
+                      if (ps.Length >= 1 && ps[0].ParameterType.Name == "Bitmap")
+                      {
+                          string bmpArg = "@" + ps[0].Name;
+                          string paramCheck = ps.Length >= 2 && ps[1].ParameterType.Name == "TextureParameters"
+                              ? $"if (res != null && @{ps[1].Name} != null) res = res.ApplyParameters(@{ps[1].Name});"
+                              : "";
+                          sb.AppendLine($@"            {access} override {retType} RegisterTexture({paramDecl})
+            {{
+                if ({bmpArg} == null) return null!;
+                int w = {bmpArg}.Width;
+                int h = {bmpArg}.Height;
+                int[] pixels = {bmpArg}.Pixels;
+                byte[] rgba = new byte[w * h * 4];
+                for (int i = 0; i < pixels.Length; i++)
+                {{
+                    int c = pixels[i];
+                    rgba[i * 4 + 0] = (byte)((c >> 16) & 0xFF);
+                    rgba[i * 4 + 1] = (byte)((c >> 8) & 0xFF);
+                    rgba[i * 4 + 2] = (byte)(c & 0xFF);
+                    rgba[i * 4 + 3] = (byte)((c >> 24) & 0xFF);
+                }}
+                var res = CreateTextureFromRgba(w, h, rgba);
+                {paramCheck}
+                return res!;
+            }}");
+                      }
+                      else if (ps.Length >= 1 && ps[0].ParameterType.Name == "Texture")
+                      {
+                          string texArg = "@" + ps[0].Name;
+                          string retExpr = ps.Length >= 2 && ps[1].ParameterType.Name == "TextureParameters"
+                              ? $"@{ps[1].Name} != null ? {texArg}.ApplyParameters(@{ps[1].Name}) : {texArg}"
+                              : texArg;
+                          sb.AppendLine($"            {access} override {retType} RegisterTexture({paramDecl}) {{ return {texArg} == null ? null! : ({retExpr}); }}");
+                      }
+                  }
+                  return sb.ToString();
+              }
+
               static string BuildOptionsDefaults(Type optsType)
               {
                   var sb = new StringBuilder();
@@ -2004,7 +2056,7 @@ jobs:
                               sb.AppendLine($"                        var val_{safeVar} = System.Activator.CreateInstance(typeof({FormatType(f.FieldType)}), System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance, null, new object?[] {{ {string.Join(", ", args)} }}, null);");
                               sb.AppendLine($"                        fld_{safeVar}.SetValue(this, val_{safeVar});");
                               sb.AppendLine($"                    }}");
-                              sb.AppendLine($"                }} catch {{ }}");
+                              sb.AppendLine($"                }} catch (System.Exception ex_{safeVar}) {{ CrashLogger.Log(\"Init field {f.Name} warning: \" + ex_{safeVar}.Message); }}");
                           }
                       }
                   }
@@ -2094,7 +2146,7 @@ jobs:
                       return cr;";
               }
 
-              static string BuildNativeTextureFactory(Type texType, Assembly apiAsm)
+              static string BuildTextureCreatorHelper(Type texType, Assembly apiAsm)
               {
                   var pfType = apiAsm.GetType("OpenBveApi.Textures.PixelFormat");
                   string pfMember = "RGBAlpha";
@@ -2145,31 +2197,29 @@ jobs:
                           args.Add($"default({FormatType(p.ParameterType)})!");
                   }
 
-                  return $@"using var decOpts = new global::Android.Graphics.BitmapFactory.Options {{ InPremultiplied = false }};
-                      using var bmp = global::Android.Graphics.BitmapFactory.DecodeFile(path, decOpts);
-                      if (bmp == null) return null;
-                      int w = bmp.Width;
-                      int h = bmp.Height;
-                      int[] pixels = new int[w * h];
-                      bmp.GetPixels(pixels, 0, w, 0, 0, w, h);
-                      byte[] rgba = new byte[w * h * 4];
-                      for (int i = 0; i < pixels.Length; i++)
-                      {{
-                          int c = pixels[i];
-                          rgba[i * 4 + 0] = (byte)((c >> 16) & 0xFF);
-                          rgba[i * 4 + 1] = (byte)((c >> 8) & 0xFF);
-                          rgba[i * 4 + 2] = (byte)(c & 0xFF);
-                          rgba[i * 4 + 3] = (byte)((c >> 24) & 0xFF);
-                      }}
-                      return new global::OpenBveApi.Textures.Texture({string.Join(", ", args)});";
+                  return $"return new global::OpenBveApi.Textures.Texture({string.Join(", ", args)});";
               }
 
               static string BuildRenderCall(Type renType)
               {
                   const BindingFlags flags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance;
-                  var visProp = renType.GetProperty("VisibleObjects", flags);
                   var calls = new List<string>();
 
+                  calls.Add(@"                if (Camera != null)
+                {
+                    UpdateViewport((global::LibRender2.Viewports.ViewportChangeMode)0);
+                    var pos = Camera.AbsolutePosition;
+                    var dir = Camera.AbsoluteDirection;
+                    var up = Camera.AbsoluteUp;
+                    var view = global::OpenTK.Matrix4d.LookAt(
+                        pos.X, pos.Y, -pos.Z,
+                        pos.X + dir.X, pos.Y + dir.Y, -(pos.Z + dir.Z),
+                        up.X, up.Y, -up.Z);
+                    global::OpenTK.Graphics.OpenGL.GL.MatrixMode(global::OpenTK.Graphics.OpenGL.MatrixMode.Modelview);
+                    global::OpenTK.Graphics.OpenGL.GL.LoadMatrix(ref view);
+                }");
+
+                  var visProp = renType.GetProperty("VisibleObjects", flags);
                   if (visProp != null)
                   {
                       var visMethods = visProp.PropertyType.GetMethods(BindingFlags.Public | BindingFlags.Instance)
@@ -2203,7 +2253,7 @@ jobs:
                       }
                   }
 
-                  if (calls.Count == 0)
+                  if (calls.Count == 1)
                   {
                       var renMethods = renType.GetMethods(flags)
                           .Where(m => !m.IsAbstract && !m.IsSpecialName && (m.Name.StartsWith("Render") || m.Name.StartsWith("Draw")))
@@ -2262,6 +2312,7 @@ jobs:
                   };
 
                   string hostOverrides = GenerateOverrides(hostType, skipHost, true);
+                  string regTexOverrides = BuildRegisterTextureOverrides(hostType);
                   string optsOverrides = GenerateOverrides(optsType, new HashSet<string>());
                   string optsDefaults = BuildOptionsDefaults(optsType);
                   string renOverrides = GenerateOverrides(renType, new HashSet<string>(), true);
@@ -2269,7 +2320,7 @@ jobs:
                   var (renPreInit, renPostInit) = BuildRendererInitCalls(renType, routeType);
                   string routeFactory = BuildCurrentRouteFactory(routeType);
                   string renderBody = BuildRenderCall(renType);
-                  string texNativeBody = BuildNativeTextureFactory(texType, apiAsm);
+                  string texCreatorBody = BuildTextureCreatorHelper(texType, apiAsm);
 
                   var optCtor = optsType.GetConstructors(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)
                       .OrderBy(c => c.GetParameters().Length)
@@ -2283,11 +2334,40 @@ jobs:
           {{
               public static partial class OpenBveEngineBridge
               {{
+                  private static global::OpenBveApi.Textures.Texture? CreateTextureFromRgba(int w, int h, byte[] rgba)
+                  {{
+                      try
+                      {{
+                          {texCreatorBody}
+                      }}
+                      catch (System.Exception ex)
+                      {{
+                          CrashLogger.Log(""CreateTextureFromRgba warning: "" + ex.Message);
+                          return null;
+                      }}
+                  }}
+
                   private static global::OpenBveApi.Textures.Texture? DecodeTextureNative(string path)
                   {{
                       try
                       {{
-                          {texNativeBody}
+                          using var decOpts = new global::Android.Graphics.BitmapFactory.Options {{ InPremultiplied = false }};
+                          using var bmp = global::Android.Graphics.BitmapFactory.DecodeFile(path, decOpts);
+                          if (bmp == null) return null;
+                          int w = bmp.Width;
+                          int h = bmp.Height;
+                          int[] pixels = new int[w * h];
+                          bmp.GetPixels(pixels, 0, w, 0, 0, w, h);
+                          byte[] rgba = new byte[w * h * 4];
+                          for (int i = 0; i < pixels.Length; i++)
+                          {{
+                              int c = pixels[i];
+                              rgba[i * 4 + 0] = (byte)((c >> 16) & 0xFF);
+                              rgba[i * 4 + 1] = (byte)((c >> 8) & 0xFF);
+                              rgba[i * 4 + 2] = (byte)(c & 0xFF);
+                              rgba[i * 4 + 3] = (byte)((c >> 24) & 0xFF);
+                          }}
+                          return CreateTextureFromRgba(w, h, rgba);
                       }}
                       catch (System.Exception ex)
                       {{
@@ -2336,6 +2416,7 @@ jobs:
 
                   private partial class AndroidHost
                   {{
+          {regTexOverrides}
           {hostOverrides}
                   }}
               }}

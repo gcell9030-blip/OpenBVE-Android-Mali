@@ -160,21 +160,177 @@ jobs:
           SLN_FILE=$(find src-openbve -name "OpenBVE.sln" | head -n 1)
           mono /tmp/nuget.exe restore "$SLN_FILE" -ConfigFile /tmp/NuGet.Config -PackagesDirectory src-openbve/packages -NonInteractive
 
-      - name: Buat OpenBveEngineBridge & Cek Kecocokan API
+      - name: Buat OpenBveEngineBridge via Reflection & Cek API
         run: |
+          dotnet build src-openbve/source/OpenBveApi/OpenBveApi.csproj -c Release -p:CheckEolWorkloads=false
+          dotnet build src-openbve/source/LibRender2/LibRender2.csproj -c Release -p:CheckEolWorkloads=false
+
+          mkdir -p /tmp/gen_bridge
+          cat << 'EOF' > /tmp/gen_bridge/GenBridge.csproj
+          <Project Sdk="Microsoft.NET.Sdk">
+            <PropertyGroup>
+              <OutputType>Exe</OutputType>
+              <TargetFramework>net8.0</TargetFramework>
+            </PropertyGroup>
+          </Project>
+          EOF
+
+          cat << 'EOF' > /tmp/gen_bridge/Program.cs
+          using System;
+          using System.Collections.Generic;
+          using System.IO;
+          using System.Linq;
+          using System.Reflection;
+          using System.Text;
+
+          class Program
+          {
+              static string FormatType(Type t)
+              {
+                  if (t == typeof(void)) return "void";
+                  if (t.IsByRef) return FormatType(t.GetElementType()!);
+                  if (t.IsArray)
+                  {
+                      int rank = t.GetArrayRank();
+                      string commas = new string(',', rank - 1);
+                      return $"{FormatType(t.GetElementType()!)}[{commas}]";
+                  }
+                  if (t.IsGenericType)
+                  {
+                      string defName = t.GetGenericTypeDefinition().FullName!;
+                      int tick = defName.IndexOf('`');
+                      if (tick >= 0) defName = defName.Substring(0, tick);
+                      defName = defName.Replace('+', '.');
+                      string args = string.Join(", ", t.GetGenericArguments().Select(FormatType));
+                      return $"global::{defName}<{args}>";
+                  }
+                  return "global::" + t.FullName!.Replace('+', '.');
+              }
+
+              static string GenerateOverrides(Type baseType, HashSet<string> skipSignatures)
+              {
+                  var sb = new StringBuilder();
+                  const BindingFlags flags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance;
+
+                  foreach (var m in baseType.GetMethods(flags))
+                  {
+                      if (!m.IsAbstract || m.IsSpecialName) continue;
+                      var ps = m.GetParameters();
+                      string sigKey = $"{m.Name}({string.Join(",", ps.Select(p => p.ParameterType.Name))})";
+                      if (skipSignatures.Contains(sigKey)) continue;
+
+                      string access = m.IsPublic ? "public" : "protected";
+                      string retType = FormatType(m.ReturnType);
+                      var paramList = new List<string>();
+                      var bodyStmts = new List<string>();
+
+                      foreach (var p in ps)
+                      {
+                          Type pt = p.ParameterType;
+                          string mod = "";
+                          if (pt.IsByRef)
+                          {
+                              pt = pt.GetElementType()!;
+                              if (p.IsOut)
+                              {
+                                  mod = "out ";
+                                  bodyStmts.Add($"@{p.Name} = default!;");
+                              }
+                              else
+                              {
+                                  mod = "ref ";
+                              }
+                          }
+                          paramList.Add($"{mod}{FormatType(pt)} @{p.Name}");
+                      }
+
+                      if (m.ReturnType != typeof(void))
+                          bodyStmts.Add("return default!;");
+
+                      sb.AppendLine($"            {access} override {retType} {m.Name}({string.Join(", ", paramList)}) {{ {string.Join(" ", bodyStmts)} }}");
+                  }
+
+                  foreach (var prop in baseType.GetProperties(flags))
+                  {
+                      var gm = prop.GetMethod;
+                      var sm = prop.SetMethod;
+                      bool absGet = gm != null && gm.IsAbstract;
+                      bool absSet = sm != null && sm.IsAbstract;
+                      if (!absGet && !absSet) continue;
+
+                      var refM = absGet ? gm! : sm!;
+                      string access = refM.IsPublic ? "public" : "protected";
+                      string propType = FormatType(prop.PropertyType);
+                      string acc = (absGet ? "get => default!; " : "") + (absSet ? "set { } " : "");
+                      sb.AppendLine($"            {access} override {propType} {prop.Name} {{ {acc}}}");
+                  }
+
+                  return sb.ToString();
+              }
+
+              static void Main(string[] args)
+              {
+                  string ws = args[0];
+                  string binDir = Path.Combine(ws, "src-openbve", "bin_release");
+                  var extraDirs = Directory.GetDirectories(Path.Combine(ws, "src-openbve"), "*", SearchOption.AllDirectories)
+                      .Append(binDir)
+                      .ToList();
+
+                  AppDomain.CurrentDomain.AssemblyResolve += (_, e) =>
+                  {
+                      string asmName = new AssemblyName(e.Name).Name + ".dll";
+                      foreach (string d in extraDirs)
+                      {
+                          string candidate = Path.Combine(d, asmName);
+                          if (File.Exists(candidate))
+                              return Assembly.LoadFrom(candidate);
+                      }
+                      return null;
+                  };
+
+                  var apiAsm = Assembly.LoadFrom(Path.Combine(binDir, "OpenBveApi.dll"));
+                  var renAsm = Assembly.LoadFrom(Path.Combine(binDir, "LibRender2.dll"));
+
+                  var hostType = apiAsm.GetTypes().First(t => t.Name == "HostInterface");
+                  var renType = renAsm.GetTypes().First(t => t.Name == "BaseRenderer");
+
+                  var skipHost = new HashSet<string>
+                  {
+                      "LoadTexture(Texture&,OpenGlTextureWrapMode)",
+                      "LoadTexture(String,TextureParameters,Texture&)",
+                      "LoadObject(String,Encoding,UnifiedObject&)",
+                      "LoadSound(String,Sound&)"
+                  };
+
+                  string hostOverrides = GenerateOverrides(hostType, skipHost);
+                  string renOverrides = GenerateOverrides(renType, new HashSet<string>());
+
+                  File.WriteAllText(Path.Combine(ws, "app", "AndroidOverrides.g.cs"), $@"#nullable enable
+          namespace OpenBveAndroid
+          {{
+              public static partial class OpenBveEngineBridge
+              {{
+                  private partial class AndroidRenderer
+                  {{
+          {renOverrides}
+                  }}
+
+                  private partial class AndroidHost
+                  {{
+          {hostOverrides}
+                  }}
+              }}
+          }}
+          ");
+                  Console.WriteLine("Generated AndroidOverrides.g.cs successfully.");
+              }
+          }
+          EOF
+
+          dotnet run --project /tmp/gen_bridge/GenBridge.csproj -- "$GITHUB_WORKSPACE"
+
           python3 - << 'EOF'
           import glob, os, re
-
-          all_cs = glob.glob('src-openbve/source/**/*.cs', recursive=True)
-
-          def find_class_src(class_name, folder_hint=''):
-              for f in all_cs:
-                  if folder_hint and folder_hint not in f:
-                      continue
-                  txt = open(f, encoding='utf-8', errors='ignore').read()
-                  if re.search(rf'\bclass\s+{class_name}\b', txt):
-                      return f, txt
-              raise FileNotFoundError(f"Could not find class {class_name}")
 
           opentk_dlls = glob.glob('src-openbve/packages/**/OpenTK*.dll', recursive=True)
           csproj_path = 'app/OpenBveAndroid.csproj'
@@ -189,35 +345,32 @@ jobs:
               csproj_txt = csproj_txt.replace('</Project>', '  <ItemGroup>\n' + '\n'.join(refs) + '\n  </ItemGroup>\n</Project>')
               open(csproj_path, 'w', encoding='utf-8').write(csproj_txt)
 
-          _, host_src = find_class_src('HostInterface', 'OpenBveApi')
-          _, fs_src = find_class_src('FileSystem', 'OpenBveApi')
-          _, ren_src = find_class_src('BaseRenderer', 'LibRender2')
-          _, cr_src = find_class_src('CurrentRoute', 'RouteManager2')
-          _, opts_src = find_class_src('BaseOptions', 'OpenBveApi')
+          all_cs = glob.glob('src-openbve/source/**/*.cs', recursive=True)
+          def find_class_src(class_name, folder_hint=''):
+              for f in all_cs:
+                  if folder_hint and folder_hint not in f:
+                      continue
+                  txt = open(f, encoding='utf-8', errors='ignore').read()
+                  if re.search(rf'\bclass\s+{class_name}\b', txt):
+                      return txt
+              return ""
 
-          host_ns = re.search(r'namespace\s+([\w.]+)', host_src).group(1)
-          host_usings = re.findall(r'^using\s+[\w.]+;', host_src, flags=re.MULTILINE)
+          fs_src = find_class_src('FileSystem', 'OpenBveApi')
+          fs_init = "var fs = FileSystem.FromCommandLineArgs(new string[0], host);" if re.search(r'FromCommandLineArgs\s*\(\s*string\[\]\s+\w+\s*,\s*HostInterface', fs_src) else "var fs = FileSystem.FromCommandLineArgs(new string[0]);"
 
-          abs_methods = []
-          for m in re.finditer(r'public\s+abstract\s+([\w<>\[\],\.\?\s]+?)\s+(\w+)\s*\(([^)]*)\)\s*;', host_src):
-              ret_type, name, params = m.group(1).strip(), m.group(2).strip(), m.group(3).strip()
-              if name in ('LoadTexture', 'LoadObject', 'LoadSound'):
-                  continue
-              out_inits = []
-              if params:
-                  for p in params.split(','):
-                      p = p.strip()
-                      if p.startswith('out '):
-                          pname = p.split()[-1]
-                          out_inits.append(f"{pname} = default!;")
-              body = " ".join(out_inits)
-              if ret_type != "void":
-                  body += " return default!;"
-              abs_methods.append(f"            public override {ret_type} {name}({params}) {{ {body} }}")
-          host_overrides = "\n".join(abs_methods)
+          opts_src = find_class_src('BaseOptions', 'OpenBveApi')
+          set_view_dist = "options.ViewingDistance = viewDist;" if "ViewingDistance" in opts_src else ""
 
-          def get_plugin_load_args(class_name):
-              _, src = find_class_src(class_name, 'OpenBveApi')
+          cr_src = find_class_src('CurrentRoute', 'RouteManager2')
+          cr_init = "currentRoute = new CurrentRoute(host, renderer);" if re.search(r'public\s+CurrentRoute\s*\(\s*HostInterface\s+\w+\s*,\s*BaseRenderer', cr_src) else "currentRoute = new CurrentRoute(renderer);"
+
+          ren_src = find_class_src('BaseRenderer', 'LibRender2')
+          init_before = not bool(re.search(r'public\s+(?:virtual\s+)?void\s+Initialize\s*\(\s*CurrentRoute', ren_src))
+          pre_init = "renderer.Initialize();" if init_before else ""
+          post_init = "" if init_before else "renderer.Initialize(currentRoute);"
+
+          def get_load_args(class_name):
+              src = find_class_src(class_name, 'OpenBveApi')
               m = re.search(r'public\s+(?:abstract|virtual)\s+void\s+Load\s*\(([^)]*)\)', src)
               if not m:
                   return "h, fs, opts"
@@ -227,96 +380,47 @@ jobs:
                   if not p:
                       continue
                   parts = p.split()
-                  prefix = "out " if parts[0] == "out" else ("ref " if parts[0] == "ref" else "")
-                  ptype = parts[1] if prefix else parts[0]
-                  if 'HostInterface' in ptype:
-                      args.append('h')
-                  elif 'FileSystem' in ptype:
-                      args.append('fs')
-                  elif 'BaseOptions' in ptype:
-                      args.append('opts')
-                  elif ptype == 'object':
-                      args.append('null!')
-                  elif ptype == 'bool':
-                      args.append('false')
-                  else:
-                      args.append('default!')
+                  ptype = parts[1] if parts[0] in ("out", "ref") else parts[0]
+                  if 'HostInterface' in ptype: args.append('h')
+                  elif 'FileSystem' in ptype: args.append('fs')
+                  elif 'BaseOptions' in ptype: args.append('opts')
+                  elif ptype == 'object': args.append('null!')
+                  elif ptype == 'bool': args.append('false')
+                  else: args.append('default!')
               return ", ".join(args)
 
-          tex_load_args = get_plugin_load_args('TextureInterface')
-          obj_load_args = get_plugin_load_args('ObjectInterface')
-          snd_load_args = get_plugin_load_args('SoundInterface')
-          rte_load_args = get_plugin_load_args('RouteInterface')
-          print("Load args:", tex_load_args, "|", obj_load_args, "|", snd_load_args, "|", rte_load_args)
-
-          if re.search(r'FromCommandLineArgs\s*\(\s*string\[\]\s+\w+\s*,\s*HostInterface', fs_src):
-              fs_init = "var fs = FileSystem.FromCommandLineArgs(new string[0], host);"
-          else:
-              fs_init = "var fs = FileSystem.FromCommandLineArgs(new string[0]);"
-
-          if "ViewingDistance" in opts_src:
-              set_view_dist = "options.ViewingDistance = viewDist;"
-          elif "OptionViewingDistance" in opts_src:
-              set_view_dist = "options.OptionViewingDistance = viewDist;"
-          else:
-              set_view_dist = ""
-
-          ren_abs = []
-          for m in re.finditer(r'public\s+abstract\s+([\w<>\[\],\.\?\s]+?)\s+(\w+)\s*\(([^)]*)\)\s*;', ren_src):
-              ret_type, name, params = m.group(1).strip(), m.group(2).strip(), m.group(3).strip()
-              body = " return default!;" if ret_type != "void" else ""
-              ren_abs.append(f"            public override {ret_type} {name}({params}) {{{body} }}")
-          ren_overrides = "\n".join(ren_abs)
-
-          if re.search(r'public\s+CurrentRoute\s*\(\s*HostInterface\s+\w+\s*,\s*BaseRenderer', cr_src):
-              cr_init = "currentRoute = new CurrentRoute(host, renderer);"
-          else:
-              cr_init = "currentRoute = new CurrentRoute(renderer);"
-
-          if re.search(r'public\s+(?:virtual\s+)?void\s+Initialize\s*\(\s*CurrentRoute', ren_src):
-              ren_init_call = "renderer.Initialize(currentRoute);"
-              init_before_route = False
-          else:
-              ren_init_call = "renderer.Initialize();"
-              init_before_route = True
-
-          all_usings = sorted(set(host_usings + [
-              "using System;",
-              "using System.Collections.Generic;",
-              "using System.IO;",
-              "using System.Linq;",
-              "using System.Reflection;",
-              "using System.Runtime.InteropServices;",
-              "using System.Text;",
-              "using Android.Opengl;",
-              "using OpenBveApi;",
-              "using OpenBveApi.FileSystem;",
-              f"using {host_ns};",
-              "using OpenBveApi.Objects;",
-              "using OpenBveApi.Routes;",
-              "using OpenBveApi.Sounds;",
-              "using OpenBveApi.Textures;",
-              "using OpenBveApi.Trains;",
-              "using OpenTK;",
-              "using OpenTK.Graphics;",
-              "using OpenTK.Graphics.OpenGL;",
-              "using OpenTK.Platform;",
-              "using LibRender2;",
-              "using LibRender2.Viewports;",
-              "using RouteManager2;",
-              "using TrainManager;",
-          ]))
-          usings_block = "\n".join(all_usings)
-
-          pre_route_init = ren_init_call if init_before_route else ""
-          post_route_init = "" if init_before_route else ren_init_call
+          tex_args = get_load_args('TextureInterface')
+          obj_args = get_load_args('ObjectInterface')
+          snd_args = get_load_args('SoundInterface')
+          rte_args = get_load_args('RouteInterface')
 
           bridge_cs = f'''#nullable enable
-          {usings_block}
+          using System;
+          using System.Collections.Generic;
+          using System.IO;
+          using System.Linq;
+          using System.Reflection;
+          using System.Runtime.InteropServices;
+          using System.Text;
+          using Android.Opengl;
+          using OpenBveApi;
+          using OpenBveApi.FileSystem;
+          using OpenBveApi.Hosts;
+          using OpenBveApi.Objects;
+          using OpenBveApi.Routes;
+          using OpenBveApi.Sounds;
+          using OpenBveApi.Textures;
+          using OpenTK;
+          using OpenTK.Graphics;
+          using OpenTK.Graphics.OpenGL;
+          using OpenTK.Platform;
+          using LibRender2;
+          using LibRender2.Viewports;
+          using RouteManager2;
 
           namespace OpenBveAndroid
           {{
-              public static class OpenBveEngineBridge
+              public static partial class OpenBveEngineBridge
               {{
                   public static bool IsReady {{ get; private set; }}
                   private static IGraphicsContext? glContext;
@@ -398,7 +502,7 @@ jobs:
 
                       renderer = new AndroidRenderer(host, options, fs);
                       host.Renderer = renderer;
-                      {pre_route_init}
+                      {pre_init}
 
                       onProgress("3/4 Memuat plugin OpenBVE...");
                       LoadPlugins(host, fs, options);
@@ -419,7 +523,7 @@ jobs:
                       if (!ok)
                           throw new Exception("Gagal mem-parsing file rute: " + System.IO.Path.GetFileName(routePath));
 
-                      {post_route_init}
+                      {post_init}
                       renderer.Camera.AbsolutePosition = new OpenBveApi.Math.Vector3(0, 2.8, 0);
                       renderer.Camera.AbsoluteDirection = new OpenBveApi.Math.Vector3(0, 0, 1);
                       renderer.Camera.AbsoluteUp = new OpenBveApi.Math.Vector3(0, 1, 0);
@@ -458,25 +562,25 @@ jobs:
                                   if (typeof(TextureInterface).IsAssignableFrom(t))
                                   {{
                                       var p = (TextureInterface)Activator.CreateInstance(t)!;
-                                      p.Load({tex_load_args});
+                                      p.Load({tex_args});
                                       texPlugins.Add(p);
                                   }}
                                   else if (typeof(ObjectInterface).IsAssignableFrom(t))
                                   {{
                                       var p = (ObjectInterface)Activator.CreateInstance(t)!;
-                                      p.Load({obj_load_args});
+                                      p.Load({obj_args});
                                       objPlugins.Add(p);
                                   }}
                                   else if (typeof(SoundInterface).IsAssignableFrom(t))
                                   {{
                                       var p = (SoundInterface)Activator.CreateInstance(t)!;
-                                      p.Load({snd_load_args});
+                                      p.Load({snd_args});
                                       sndPlugins.Add(p);
                                   }}
                                   else if (typeof(RouteInterface).IsAssignableFrom(t))
                                   {{
                                       var p = (RouteInterface)Activator.CreateInstance(t)!;
-                                      p.Load({rte_load_args});
+                                      p.Load({rte_args});
                                       routePlugins.Add(p);
                                   }}
                               }}
@@ -523,13 +627,12 @@ jobs:
                       }}
                   }}
 
-                  private class AndroidRenderer : BaseRenderer
+                  private partial class AndroidRenderer : BaseRenderer
                   {{
                       public AndroidRenderer(HostInterface h, BaseOptions opts, FileSystem fs) : base(h, opts, fs) {{ }}
-          {ren_overrides}
                   }}
 
-                  private class AndroidHost : HostInterface
+                  private partial class AndroidHost : HostInterface
                   {{
                       private readonly List<TextureInterface> textures;
                       private readonly List<ObjectInterface> objects;
@@ -585,8 +688,6 @@ jobs:
                           }}
                           return false;
                       }}
-
-          {host_overrides}
                   }}
               }}
           }}

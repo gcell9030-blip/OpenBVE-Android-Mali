@@ -1756,21 +1756,21 @@ jobs:
               s = re.sub(r'^\s*precision\s+(?:lowp|mediump|highp)\s+\w+\s*;\s*\n?', '', s, flags=re.MULTILINE)
               s = re.sub(r'\blayout\s*\([^)]*\)\s*', '', s)
               if is_frag:
-                  s = re.sub(r'^(\s*)(?:flat\s+|smooth\s+|noperspective\s+)?in\s+', r'\1varying ', s, flags=re.MULTILINE)
+                  s = re.sub(r'^(\s*)(?:flat\s+|smooth\s+|noperspective\s+|centroid\s+)?in\s+', r'\1varying ', s, flags=re.MULTILINE)
                   m_out = re.search(r'^\s*out\s+vec4\s+(\w+)\s*;', s, flags=re.MULTILINE)
                   if m_out:
                       out_var = m_out.group(1)
                       s = re.sub(r'^\s*out\s+vec4\s+' + re.escape(out_var) + r'\s*;\s*\n?', '', s, flags=re.MULTILINE)
                       s = re.sub(rf'\b{re.escape(out_var)}\b', 'gl_FragColor', s)
               else:
-                  s = re.sub(r'^(\s*)in\s+', r'\1attribute ', s, flags=re.MULTILINE)
-                  s = re.sub(r'^(\s*)(?:flat\s+|smooth\s+|noperspective\s+)?out\s+', r'\1varying ', s, flags=re.MULTILINE)
+                  s = re.sub(r'^(\s*)(?:centroid\s+)?in\s+', r'\1attribute ', s, flags=re.MULTILINE)
+                  s = re.sub(r'^(\s*)(?:flat\s+|smooth\s+|noperspective\s+|centroid\s+)?out\s+', r'\1varying ', s, flags=re.MULTILINE)
               s = re.sub(r'\btexture\s*\(', 'texture2D(', s)
               return s
 
           for sh_file in glob.glob('app/Assets/Data/Shaders/**/*', recursive=True) + glob.glob('src-openbve/**/Shaders/**/*', recursive=True):
-              if os.path.isfile(sh_file):
-                  stxt = open(sh_file, encoding='utf-8', errors='ignore').read()
+              if os.path.isfile(sh_file) and sh_file.lower().endswith(('.vert', '.frag', '.vs', '.fs', '.glsl')):
+                  stxt = open(sh_file, encoding='utf-8-sig', errors='ignore').read()
                   is_frag = sh_file.lower().endswith(('.frag', '.fs'))
                   stxt_new = convert_glsl_to_120(stxt, is_frag)
                   if stxt_new != stxt:

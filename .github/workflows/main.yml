@@ -1698,10 +1698,8 @@ jobs:
               if bname == 'FileSystem.cs':
                   patched = patched.replace('SpecialFolder.CommonApplicationData', 'SpecialFolder.Personal')
               if patched != orig:
-                  print(f"Patched Android compatibility in: {cs_file}")
                   open(cs_file, 'w', encoding='utf-8').write(patched)
 
-          # Patch langsung LibRender2 (OpenGlString & BaseRenderer) dengan kelas asli LibRender2.Text.Fonts
           br_files = glob.glob('src-openbve/source/LibRender2/**/BaseRenderer.cs', recursive=True)
           br_text = open(br_files[0], encoding='utf-8', errors='ignore').read() if br_files else ""
           m_host_fld = re.search(r'\b(?:protected|public|internal|private)\s+(?:readonly\s+)?(?:[\w.]+\.)?HostInterface\s+(\w+)\s*[;{=]', br_text)
@@ -1728,7 +1726,6 @@ jobs:
                       elif ptype == 'bool': fargs.append('false')
                       else: fargs.append('default!')
                   fonts_ctor_args = ", ".join(fargs)
-                  print(f"[LibRender2 Patch] Detected LibRender2.Text.Fonts ctor args: ({fonts_ctor_args})")
 
           for ogl_str_cs in glob.glob('src-openbve/source/LibRender2/**/OpenGlString.cs', recursive=True):
               ssrc = open(ogl_str_cs, encoding='utf-8', errors='ignore').read()
@@ -1742,7 +1739,6 @@ jobs:
                   )
                   if ssrc_new != ssrc:
                       open(ogl_str_cs, 'w', encoding='utf-8').write(ssrc_new)
-                      print(f"[LibRender2 Patch] Guarded OpenGlString ctor in {ogl_str_cs}")
 
           for br_cs in br_files:
               bsrc = open(br_cs, encoding='utf-8', errors='ignore').read()
@@ -1754,7 +1750,6 @@ jobs:
               )
               if bsrc_new != bsrc:
                   open(br_cs, 'w', encoding='utf-8').write(bsrc_new)
-                  print(f"[LibRender2 Patch] Injected Fonts init into BaseRenderer.Initialize() in {br_cs}")
 
           for csproj in glob.glob('src-openbve/source/Plugins/**/*.csproj', recursive=True):
               txt = open(csproj, encoding='utf-8').read()
@@ -1878,7 +1873,9 @@ jobs:
                           paramList.Add($"{mod}{FormatType(pt)} @{p.Name}");
                       }
 
-                      if (m.ReturnType != typeof(void))
+                      if (m.ReturnType == typeof(string))
+                          bodyStmts.Add("return string.Empty;");
+                      else if (m.ReturnType != typeof(void))
                           bodyStmts.Add("return default!;");
 
                       sb.AppendLine($"            {access} override {retType} {m.Name}({string.Join(", ", paramList)}) {{ {string.Join(" ", bodyStmts)} }}");
@@ -1895,7 +1892,8 @@ jobs:
                       var refM = absGet ? gm! : sm!;
                       string access = refM.IsPublic ? "public" : "protected";
                       string propType = FormatType(prop.PropertyType);
-                      string acc = (absGet ? "get => default!; " : "") + (absSet ? "set { } " : "");
+                      string defVal = prop.PropertyType == typeof(string) ? "string.Empty" : "default!";
+                      string acc = (absGet ? $"get => {defVal}; " : "") + (absSet ? "set { } " : "");
                       sb.AppendLine($"            {access} override {propType} {prop.Name} {{ {acc}}}");
                   }
 
@@ -1933,11 +1931,15 @@ jobs:
                               sb.AppendLine($"                {memberName} = 1280;");
                           else if (memberName == "WindowHeight")
                               sb.AppendLine($"                {memberName} = 720;");
+                          else if (memberName == "SoundNumber")
+                              sb.AppendLine($"                {memberName} = 16;");
                       }
                       else if (memberType == typeof(bool))
                       {
                           if (memberName == "UseNewRenderer" || memberName == "ForceForwardsCompatibleContext")
                               sb.AppendLine($"                {memberName} = false;");
+                          else if (memberName == "EnableBveTsHacks")
+                              sb.AppendLine($"                {memberName} = true;");
                       }
                       else if (memberType == typeof(string))
                       {
@@ -1971,8 +1973,8 @@ jobs:
                   foreach (var f in renType.GetFields(flags))
                   {
                       if (f.IsLiteral) continue;
-                      Console.WriteLine($"[BaseRenderer field] {f.FieldType.FullName} {f.Name} (readonly={f.IsInitOnly}, private={f.IsPrivate})");
-                      if (f.FieldType.Name == "Fonts" || f.FieldType.Name == "OpenGlFonts" || f.FieldType.Name == "Lighting")
+                      Console.WriteLine($"[BaseRenderer field] {f.FieldType.FullName} {f.Name}");
+                      if (f.FieldType.Name == "Fonts" || f.FieldType.Name == "OpenGlFonts" || f.FieldType.Name == "Lighting" || f.FieldType.Name == "VisibleObjectLibrary")
                       {
                           var ctor = f.FieldType.GetConstructors(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)
                               .OrderBy(c => c.GetParameters().Length)
@@ -2007,9 +2009,92 @@ jobs:
                   return sb.ToString();
               }
 
-              static string BuildNativeTextureFactory(Type texType)
+              static (string preInit, string postInit) BuildRendererInitCalls(Type renType, Type routeType)
               {
-                  var pfType = texType.Assembly.GetType("OpenBveApi.Textures.PixelFormat");
+                  const BindingFlags flags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance;
+                  var initMethods = renType.GetMethods(flags)
+                      .Where(m => m.Name == "Initialize" && !m.IsAbstract)
+                      .ToList();
+
+                  var preCalls = new List<string>();
+                  var postCalls = new List<string>();
+
+                  foreach (var m in initMethods)
+                  {
+                      var ps = m.GetParameters();
+                      Console.WriteLine($"[BaseRenderer.Initialize] ({string.Join(", ", ps.Select(p => p.ParameterType.Name + " " + p.Name))})");
+                      if (ps.Length == 0)
+                      {
+                          preCalls.Add("                base.Initialize();");
+                      }
+                      else if (ps.Length == 1 && ps[0].ParameterType.IsAssignableFrom(routeType))
+                      {
+                          postCalls.Add("                if (route != null) base.Initialize(route);");
+                      }
+                      else if (ps.All(p => p.ParameterType.IsValueType || p.HasDefaultValue))
+                      {
+                          var argStrs = ps.Select(p => p.HasDefaultValue ? "default!" : $"default({FormatType(p.ParameterType)})");
+                          preCalls.Add($"                base.Initialize({string.Join(", ", argStrs)});");
+                      }
+                  }
+
+                  return (string.Join("\n", preCalls), string.Join("\n", postCalls));
+              }
+
+              static string BuildCurrentRouteFactory(Type routeType)
+              {
+                  var ctors = routeType.GetConstructors(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)
+                      .OrderBy(c => c.GetParameters().Length)
+                      .ToList();
+
+                  foreach (var c in ctors)
+                      Console.WriteLine($"[CurrentRoute ctor] ({string.Join(", ", c.GetParameters().Select(p => p.ParameterType.Name + " " + p.Name))})");
+
+                  var chosen = ctors.FirstOrDefault(c => c.GetParameters().All(p =>
+                      p.ParameterType.Name is "HostInterface" or "BaseRenderer" or "BaseOptions" or "FileSystem" ||
+                      p.ParameterType.IsValueType || p.HasDefaultValue)) ?? ctors.First();
+
+                  var args = new List<string>();
+                  foreach (var p in chosen.GetParameters())
+                  {
+                      string tn = p.ParameterType.Name;
+                      if (tn == "HostInterface") args.Add("h");
+                      else if (tn == "BaseRenderer") args.Add("ren");
+                      else if (tn == "BaseOptions") args.Add("opts");
+                      else if (tn == "FileSystem") args.Add("fs");
+                      else if (p.ParameterType.IsValueType) args.Add($"default({FormatType(p.ParameterType)})");
+                      else args.Add("null!");
+                  }
+
+                  return $@"var cr = new {FormatType(routeType)}({string.Join(", ", args)});
+                      try
+                      {{
+                          foreach (var prop in typeof({FormatType(routeType)}).GetProperties(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance))
+                          {{
+                              if (!prop.CanWrite || prop.GetIndexParameters().Length > 0) continue;
+                              if (prop.GetValue(cr) == null && !prop.PropertyType.IsValueType && prop.PropertyType != typeof(string))
+                              {{
+                                  var c0 = prop.PropertyType.GetConstructor(System.Type.EmptyTypes);
+                                  if (c0 != null) prop.SetValue(cr, c0.Invoke(null));
+                              }}
+                          }}
+                          foreach (var fld in typeof({FormatType(routeType)}).GetFields(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance))
+                          {{
+                              if (fld.IsInitOnly || fld.IsLiteral) continue;
+                              if (fld.GetValue(cr) == null && !fld.FieldType.IsValueType && fld.FieldType != typeof(string))
+                              {{
+                                  var c0 = fld.FieldType.GetConstructor(System.Type.EmptyTypes);
+                                  if (c0 != null) fld.SetValue(cr, c0.Invoke(null));
+                              }}
+                          }}
+                      }}
+                      catch {{ }}
+                      return cr;";
+              }
+
+              static string BuildNativeTextureFactory(Type texType, Assembly apiAsm)
+              {
+                  var pfType = apiAsm.GetType("OpenBveApi.Textures.PixelFormat");
                   string pfMember = "RGBAlpha";
                   if (pfType != null)
                   {
@@ -2018,6 +2103,7 @@ jobs:
                   }
 
                   var bestCtor = texType.GetConstructors(BindingFlags.Public | BindingFlags.Instance)
+                      .OrderBy(c => c.GetParameters().Length)
                       .FirstOrDefault(c =>
                       {
                           var ps = c.GetParameters();
@@ -2031,9 +2117,24 @@ jobs:
                   if (bestCtor == null)
                       return "return null;";
 
+                  var originBase = apiAsm.GetType("OpenBveApi.Textures.TextureOrigin");
+                  Type? rawOriginType = null;
+                  if (originBase != null)
+                  {
+                      rawOriginType = apiAsm.GetTypes().FirstOrDefault(t =>
+                          !t.IsAbstract && originBase.IsAssignableFrom(t) && t.GetConstructor(Type.EmptyTypes) != null);
+                  }
+
                   var args = new List<string> { "w", "h", $"global::OpenBveApi.Textures.PixelFormat.{pfMember}", "rgba" };
                   foreach (var p in bestCtor.GetParameters().Skip(4))
-                      args.Add($"({FormatType(p.ParameterType)}?)null!");
+                  {
+                      if (originBase != null && p.ParameterType.IsAssignableFrom(originBase) && rawOriginType != null)
+                          args.Add($"new {FormatType(rawOriginType)}()");
+                      else if (p.ParameterType.GetConstructor(Type.EmptyTypes) != null)
+                          args.Add($"new {FormatType(p.ParameterType)}()");
+                      else
+                          args.Add($"default({FormatType(p.ParameterType)})!");
+                  }
 
                   return $@"using var decOpts = new global::Android.Graphics.BitmapFactory.Options {{ InPremultiplied = false }};
                       using var bmp = global::Android.Graphics.BitmapFactory.DecodeFile(path, decOpts);
@@ -2074,7 +2175,7 @@ jobs:
                           var uArgs = updateVis.GetParameters().Select(p =>
                               p.ParameterType == typeof(double) ? "dt" :
                               p.ParameterType == typeof(bool) ? "true" : "default!");
-                          calls.Add($"                VisibleObjects.{updateVis.Name}({string.Join(", ", uArgs)});");
+                          calls.Add($"                if (VisibleObjects != null) VisibleObjects.{updateVis.Name}({string.Join(", ", uArgs)});");
                       }
 
                       var validVis = visMethods
@@ -2089,7 +2190,7 @@ jobs:
                               p.ParameterType == typeof(double) ? "dt" :
                               p.ParameterType == typeof(float) ? "(float)dt" :
                               p.ParameterType == typeof(bool) ? "false" : "default!");
-                          calls.Add($"                VisibleObjects.{vm.Name}({string.Join(", ", args)});");
+                          calls.Add($"                if (VisibleObjects != null) VisibleObjects.{vm.Name}({string.Join(", ", args)});");
                       }
                   }
 
@@ -2135,11 +2236,13 @@ jobs:
 
                   var apiAsm = Assembly.LoadFrom(Path.Combine(binDir, "OpenBveApi.dll"));
                   var renAsm = Assembly.LoadFrom(Path.Combine(binDir, "LibRender2.dll"));
+                  var routeAsm = Assembly.LoadFrom(Path.Combine(binDir, "RouteManager2.dll"));
 
                   var hostType = apiAsm.GetTypes().First(t => t.Name == "HostInterface");
                   var optsType = apiAsm.GetTypes().First(t => t.Name == "BaseOptions");
                   var texType = apiAsm.GetTypes().First(t => t.FullName == "OpenBveApi.Textures.Texture");
                   var renType = renAsm.GetTypes().First(t => t.Name == "BaseRenderer");
+                  var routeType = routeAsm.GetTypes().First(t => t.Name == "CurrentRoute");
 
                   var skipHost = new HashSet<string>
                   {
@@ -2154,13 +2257,16 @@ jobs:
                   string optsDefaults = BuildOptionsDefaults(optsType);
                   string renOverrides = GenerateOverrides(renType, new HashSet<string>(), true);
                   string renFieldInits = BuildRendererFieldInits(renType);
+                  var (renPreInit, renPostInit) = BuildRendererInitCalls(renType, routeType);
+                  string routeFactory = BuildCurrentRouteFactory(routeType);
                   string renderBody = BuildRenderCall(renType);
-                  string texNativeBody = BuildNativeTextureFactory(texType);
+                  string texNativeBody = BuildNativeTextureFactory(texType, apiAsm);
 
                   var optCtor = optsType.GetConstructors(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)
                       .OrderBy(c => c.GetParameters().Length)
                       .FirstOrDefault();
-                  string optBaseArgs = optCtor == null ? "" : string.Join(", ", optCtor.GetParameters().Select(_ => "default!"));
+                  string optBaseArgs = optCtor == null ? "" : string.Join(", ", optCtor.GetParameters().Select(p =>
+                      p.ParameterType.Name == "HostInterface" ? "h" : "default!"));
 
                   File.WriteAllText(Path.Combine(ws, "app", "AndroidOverrides.g.cs"), $@"#nullable enable
           #pragma warning disable CS0612, CS0618
@@ -2174,15 +2280,21 @@ jobs:
                       {{
                           {texNativeBody}
                       }}
-                      catch
+                      catch (System.Exception ex)
                       {{
+                          CrashLogger.Log(""DecodeTextureNative warning: "" + ex.Message);
                           return null;
                       }}
                   }}
 
+                  private static {FormatType(routeType)} CreateCurrentRoute(global::OpenBveApi.Hosts.HostInterface h, global::LibRender2.BaseRenderer ren, global::OpenBveApi.BaseOptions opts, global::OpenBveApi.FileSystem.FileSystem fs)
+                  {{
+                      {routeFactory}
+                  }}
+
                   private partial class AndroidOptions : global::OpenBveApi.BaseOptions
                   {{
-                      public AndroidOptions() : base({optBaseArgs})
+                      public AndroidOptions(global::OpenBveApi.Hosts.HostInterface h) : base({optBaseArgs})
                       {{
           {optsDefaults}
                       }}
@@ -2194,6 +2306,16 @@ jobs:
                       public void InitAndroidFields(global::OpenBveApi.Hosts.HostInterface h, global::OpenBveApi.BaseOptions opts, global::OpenBveApi.FileSystem.FileSystem fs)
                       {{
           {renFieldInits}
+                      }}
+
+                      public void CallPreInitialize()
+                      {{
+          {renPreInit}
+                      }}
+
+                      public void CallPostInitialize({FormatType(routeType)}? route)
+                      {{
+          {renPostInit}
                       }}
 
                       public void DoRender(double dt)
@@ -2253,15 +2375,6 @@ jobs:
           set_view_dist = "options.ViewingDistance = viewDist;" if "ViewingDistance" in opts_src else ""
           set_old_ren = "options.UseNewRenderer = false;" if "UseNewRenderer" in opts_src else ""
 
-          cr_src = find_class_src('CurrentRoute', 'RouteManager2')
-          cr_init = "currentRoute = new CurrentRoute(host, renderer);" if re.search(r'public\s+CurrentRoute\s*\(\s*HostInterface\s+\w+\s*,\s*BaseRenderer', cr_src) else "currentRoute = new CurrentRoute(renderer);"
-
-          ren_src = find_class_src('BaseRenderer', 'LibRender2')
-          has_init_0 = bool(re.search(r'public\s+(?:virtual\s+)?void\s+Initialize\s*\(\s*\)', ren_src))
-          has_init_route = bool(re.search(r'public\s+(?:virtual\s+)?void\s+Initialize\s*\(\s*CurrentRoute', ren_src))
-          pre_init = "renderer.Initialize();" if has_init_0 else ""
-          post_init = "renderer.Initialize(currentRoute);" if has_init_route else ""
-
           def get_load_args(class_name):
               src = find_class_src(class_name, 'OpenBveApi')
               m = re.search(r'public\s+(?:abstract|virtual)\s+void\s+Load\s*\(([^)]*)\)', src)
@@ -2290,6 +2403,7 @@ jobs:
           bridge_cs = f'''#nullable enable
           using System;
           using System.Collections.Generic;
+          using System.Diagnostics;
           using System.IO;
           using System.Linq;
           using System.Reflection;
@@ -2383,7 +2497,41 @@ jobs:
                       CrashLogger.Log($"GL4ES Active -> Renderer: {{glRen}} | Version: {{glVer}}");
                   }}
 
+                  private static string FormatTopFrame(Exception ex)
+                  {{
+                      try
+                      {{
+                          var st = new StackTrace(ex, true);
+                          for (int i = 0; i < st.FrameCount; i++)
+                          {{
+                              var f = st.GetFrame(i);
+                              var m = f?.GetMethod();
+                              if (m == null) continue;
+                              string decl = m.DeclaringType?.Name ?? "";
+                              if (decl.Contains("OpenBveEngineBridge")) continue;
+                              int line = f!.GetFileLineNumber();
+                              return line > 0 ? $"{{decl}}.{{m.Name}}:L{{line}}" : $"{{decl}}.{{m.Name}}";
+                          }}
+                      }}
+                      catch {{ }}
+                      return ex.TargetSite?.Name ?? "unknown";
+                  }}
+
                   public static void LoadRouteAndTrain(string dataFolder, string routePath, string trainPath, int viewDist, Encoding encoding, Action<string> onProgress)
+                  {{
+                      try
+                      {{
+                          LoadRouteAndTrainCore(dataFolder, routePath, trainPath, viewDist, encoding, onProgress);
+                      }}
+                      catch (Exception ex)
+                      {{
+                          CrashLogger.Log("LOAD_ROUTE_FAILED: " + ex.ToString());
+                          string loc = FormatTopFrame(ex);
+                          throw new Exception($"{{ex.Message}} ({{loc}})", ex);
+                      }}
+                  }}
+
+                  private static void LoadRouteAndTrainCore(string dataFolder, string routePath, string trainPath, int viewDist, Encoding encoding, Action<string> onProgress)
                   {{
                       IsReady = false;
                       host = new AndroidHost(texPlugins, objPlugins, sndPlugins);
@@ -2398,31 +2546,37 @@ jobs:
                       fs.SettingsFolder = settingsDir;
                       CrashLogger.Log("Step 3a: FileSystem ready");
 
-                      options = new AndroidOptions();
+                      options = new AndroidOptions(host);
                       {set_view_dist}
                       {set_old_ren}
 
                       renderer = new AndroidRenderer(host, options, fs);
                       host.Renderer = renderer;
                       renderer.InitAndroidFields(host, options, fs);
-                      renderer.Screen.Width = 1280;
-                      renderer.Screen.Height = 720;
                       try
                       {{
-                          renderer.Camera.VerticalViewingAngle = 45.0 * System.Math.PI / 180.0;
-                          renderer.Camera.HorizontalViewingAngle = 70.0 * System.Math.PI / 180.0;
-                          renderer.Camera.ForwardViewingDistance = viewDist;
-                          renderer.Camera.BackwardViewingDistance = viewDist;
+                          if (renderer.Screen != null)
+                          {{
+                              renderer.Screen.Width = 1280;
+                              renderer.Screen.Height = 720;
+                          }}
+                          if (renderer.Camera != null)
+                          {{
+                              renderer.Camera.VerticalViewingAngle = 45.0 * System.Math.PI / 180.0;
+                              renderer.Camera.HorizontalViewingAngle = 70.0 * System.Math.PI / 180.0;
+                              renderer.Camera.ForwardViewingDistance = viewDist;
+                              renderer.Camera.BackwardViewingDistance = viewDist;
+                          }}
                       }}
                       catch {{ }}
-                      {pre_init}
+                      renderer.CallPreInitialize();
                       CrashLogger.Log("Step 3b: Renderer initialized");
 
                       onProgress("3/4 Memuat plugin OpenBVE...");
                       LoadPlugins(host, fs, options);
 
                       onProgress("4/4 Memuat rute & objek 3D...");
-                      {cr_init}
+                      currentRoute = CreateCurrentRoute(host, renderer, options, fs);
                       object routeObj = currentRoute;
                       var rPlugin = routePlugins.FirstOrDefault(p => p.CanLoadRoute(routePath));
                       if (rPlugin == null)
@@ -2453,8 +2607,11 @@ jobs:
                       if (!ok)
                           throw new Exception("Gagal mem-parsing file rute: " + System.IO.Path.GetFileName(routePath));
 
+                      if (routeObj is CurrentRoute updatedRoute)
+                          currentRoute = updatedRoute;
+
                       CrashLogger.Log("Step 4b: Route parsed, finalizing renderer");
-                      {post_init}
+                      renderer.CallPostInitialize(currentRoute);
                       var startPos = new OpenBveApi.Math.Vector3(0, 2.8, 0);
                       var startDir = new OpenBveApi.Math.Vector3(0, 0, 1);
                       var startUp = new OpenBveApi.Math.Vector3(0, 1, 0);
@@ -2472,10 +2629,13 @@ jobs:
                       }}
                       catch {{ }}
 
-                      renderer.Camera.AbsolutePosition = startPos;
-                      renderer.Camera.AbsoluteDirection = startDir;
-                      renderer.Camera.AbsoluteUp = startUp;
-                      renderer.Camera.AbsoluteSide = startSide;
+                      if (renderer.Camera != null)
+                      {{
+                          renderer.Camera.AbsolutePosition = startPos;
+                          renderer.Camera.AbsoluteDirection = startDir;
+                          renderer.Camera.AbsoluteUp = startUp;
+                          renderer.Camera.AbsoluteSide = startSide;
+                      }}
                       renderer.UpdateViewingDistances(viewDist);
 
                       IsReady = true;
@@ -2547,9 +2707,12 @@ jobs:
                       if (!IsReady || renderer == null || w <= 0 || h <= 0) return;
                       try
                       {{
-                          renderer.Screen.Width = 1280;
-                          renderer.Screen.Height = 720;
-                          if (renderer.Camera.VerticalViewingAngle <= 0.0 || renderer.Camera.VerticalViewingAngle >= System.Math.PI)
+                          if (renderer.Screen != null)
+                          {{
+                              renderer.Screen.Width = 1280;
+                              renderer.Screen.Height = 720;
+                          }}
+                          if (renderer.Camera != null && (renderer.Camera.VerticalViewingAngle <= 0.0 || renderer.Camera.VerticalViewingAngle >= System.Math.PI))
                               renderer.Camera.VerticalViewingAngle = 45.0 * System.Math.PI / 180.0;
                           GL.Viewport(0, 0, w, h);
                           renderer.UpdateViewport((ViewportChangeMode)0);
@@ -2580,7 +2743,7 @@ jobs:
 
                   public static void HandleKey(string key)
                   {{
-                      if (!IsReady || renderer == null) return;
+                      if (!IsReady || renderer?.Camera == null) return;
                       double step = 2.0;
                       switch (key.ToLowerInvariant())
                       {{
@@ -2655,7 +2818,7 @@ jobs:
 
                       public override bool LoadTexture(ref OpenBveApi.Textures.Texture Texture, OpenGlTextureWrapMode WrapMode)
                       {{
-                          return Renderer != null && Renderer.TextureManager.LoadTexture(ref Texture, WrapMode, 0, default, 0);
+                          return Renderer?.TextureManager != null && Renderer.TextureManager.LoadTexture(ref Texture, WrapMode, 0, default, 0);
                       }}
 
                       public override bool LoadTexture(string Path, TextureParameters Parameters, out OpenBveApi.Textures.Texture Texture)

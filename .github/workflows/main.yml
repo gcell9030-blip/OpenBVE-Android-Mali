@@ -271,7 +271,7 @@ jobs:
           python3 - << 'EOF'
           import glob, os, re, urllib.request, xml.etree.ElementTree as ET
 
-          display_device_cs = '''using System.Collections.Generic;
+          display_device_cs = r'''using System.Collections.Generic;
           using System.Drawing;
 
           namespace OpenBveApi
@@ -315,7 +315,7 @@ jobs:
           '''
           open('src-openbve/source/OpenBveApi/AndroidDisplayDevice.cs', 'w', encoding='utf-8').write(display_device_cs)
 
-          gdi_shim_cs = '''using System;
+          gdi_shim_cs = r'''using System;
           using System.Collections.Generic;
           using System.Drawing;
           using System.IO;
@@ -349,6 +349,16 @@ jobs:
                   Near = 0,
                   Center = 1,
                   Far = 2
+              }
+
+              public enum StringTrimming
+              {
+                  None = 0,
+                  Character = 1,
+                  Word = 2,
+                  EllipsisCharacter = 3,
+                  EllipsisWord = 4,
+                  EllipsisPath = 5
               }
 
               [Flags]
@@ -433,6 +443,26 @@ jobs:
                   UserInputBuffer = 4
               }
 
+              public enum RotateFlipType
+              {
+                  RotateNoneFlipNone = 0,
+                  Rotate90FlipNone = 1,
+                  Rotate180FlipNone = 2,
+                  Rotate270FlipNone = 3,
+                  RotateNoneFlipX = 4,
+                  Rotate90FlipX = 5,
+                  Rotate180FlipX = 6,
+                  Rotate270FlipX = 7,
+                  RotateNoneFlipY = 6,
+                  Rotate90FlipY = 7,
+                  Rotate180FlipY = 4,
+                  Rotate270FlipY = 5,
+                  RotateNoneFlipXY = 2,
+                  Rotate90FlipXY = 3,
+                  Rotate180FlipXY = 0,
+                  Rotate270FlipXY = 1
+              }
+
               public class ImageFormat
               {
                   public static readonly ImageFormat Png = new ImageFormat();
@@ -500,6 +530,7 @@ jobs:
                   public StringAlignment Alignment { get; set; }
                   public StringAlignment LineAlignment { get; set; }
                   public StringFormatFlags FormatFlags { get; set; }
+                  public StringTrimming Trimming { get; set; }
                   public StringFormat() { }
                   public StringFormat(StringFormatFlags options) { FormatFlags = options; }
                   public StringFormat(StringFormat format)
@@ -509,6 +540,7 @@ jobs:
                           Alignment = format.Alignment;
                           LineAlignment = format.LineAlignment;
                           FormatFlags = format.FormatFlags;
+                          Trimming = format.Trimming;
                       }
                   }
                   public static StringFormat GenericDefault { get { return new StringFormat(); } }
@@ -586,6 +618,7 @@ jobs:
                   public void Save(string filename) { }
                   public void Save(string filename, ImageFormat format) { }
                   public void Save(Stream stream, ImageFormat format) { }
+                  public void RotateFlip(RotateFlipType rotateFlipType) { }
                   public virtual object Clone() { return new Bitmap(Width, Height, PixelFormat); }
                   public virtual void Dispose() { }
               }
@@ -901,13 +934,14 @@ jobs:
                       api_txt = api_txt.replace('</Project>', f'  <ItemGroup>\n    <Compile Include="{extra_cs}" />\n  </ItemGroup>\n</Project>')
               open(api_csproj, 'w', encoding='utf-8').write(api_txt)
 
-          gdi_aliases = '''using Font = OpenBveApi.GdiShim.Font;
+          gdi_aliases = r'''using Font = OpenBveApi.GdiShim.Font;
           using FontFamily = OpenBveApi.GdiShim.FontFamily;
           using FontStyle = OpenBveApi.GdiShim.FontStyle;
           using GraphicsUnit = OpenBveApi.GdiShim.GraphicsUnit;
           using StringFormat = OpenBveApi.GdiShim.StringFormat;
           using StringFormatFlags = OpenBveApi.GdiShim.StringFormatFlags;
           using StringAlignment = OpenBveApi.GdiShim.StringAlignment;
+          using StringTrimming = OpenBveApi.GdiShim.StringTrimming;
           using Bitmap = OpenBveApi.GdiShim.Bitmap;
           using Image = OpenBveApi.GdiShim.Image;
           using Graphics = OpenBveApi.GdiShim.Graphics;
@@ -918,6 +952,7 @@ jobs:
           using Pens = OpenBveApi.GdiShim.Pens;
           using BitmapData = OpenBveApi.GdiShim.BitmapData;
           using ImageLockMode = OpenBveApi.GdiShim.ImageLockMode;
+          using RotateFlipType = OpenBveApi.GdiShim.RotateFlipType;
           using TextRenderingHint = OpenBveApi.GdiShim.TextRenderingHint;
           using SmoothingMode = OpenBveApi.GdiShim.SmoothingMode;
           using InterpolationMode = OpenBveApi.GdiShim.InterpolationMode;'''
@@ -1001,9 +1036,10 @@ jobs:
               patched = re.sub(r'\bSystem\.Drawing\.Imaging\.(BitmapData|ImageLockMode|PixelFormat|ImageFormat)\b', r'OpenBveApi.GdiShim.\1', patched)
               patched = re.sub(r'\bSystem\.Drawing\.Drawing2D\.(SmoothingMode|InterpolationMode)\b', r'OpenBveApi.GdiShim.\1', patched)
               patched = re.sub(r'\bSystem\.Drawing\.Text\.TextRenderingHint\b', 'OpenBveApi.GdiShim.TextRenderingHint', patched)
-              patched = re.sub(r'\bSystem\.Drawing\.(Font|FontFamily|FontStyle|GraphicsUnit|StringFormat|StringFormatFlags|StringAlignment|Bitmap|Image|Graphics|Brush|SolidBrush|Brushes|Pen|Pens)\b', r'OpenBveApi.GdiShim.\1', patched)
+              patched = re.sub(r'\bSystem\.Drawing\.(Font|FontFamily|FontStyle|GraphicsUnit|StringFormat|StringFormatFlags|StringAlignment|StringTrimming|Bitmap|Image|Graphics|Brush|SolidBrush|Brushes|Pen|Pens|RotateFlipType)\b', r'OpenBveApi.GdiShim.\1', patched)
               patched = re.sub(r'(?<!GdiShim\.)\bPixelFormat\.(Format\w+|Undefined|DontCare|Canonical|Extended|Gdi|Alpha|PAlpha|Indexed|Max)\b', r'OpenBveApi.GdiShim.PixelFormat.\1', patched)
               patched = re.sub(r'(?<!GdiShim\.)\bImageFormat\.(Png|Bmp|Jpeg|Gif|Tiff|MemoryBmp)\b', r'OpenBveApi.GdiShim.ImageFormat.\1', patched)
+              patched = re.sub(r'(?<!GdiShim\.)\bRotateFlipType\.(Rotate\w+)\b', r'OpenBveApi.GdiShim.RotateFlipType.\1', patched)
 
               if re.search(r'\busing\s+System\.Drawing\s*;', patched) and 'OpenBveApi.GdiShim.Font' not in patched:
                   patched = re.sub(r'(\busing\s+System\.Drawing\s*;)', r'\1\n' + gdi_aliases, patched, count=1)

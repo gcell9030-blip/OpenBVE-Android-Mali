@@ -271,7 +271,8 @@ jobs:
           python3 - << 'EOF'
           import glob, os, re, urllib.request, xml.etree.ElementTree as ET
 
-          display_device_cs = r'''using System.Collections.Generic;
+          display_device_cs = r'''#pragma warning disable CS1591
+          using System.Collections.Generic;
           using System.Drawing;
 
           namespace OpenBveApi
@@ -342,7 +343,8 @@ jobs:
           brushes_props = "\n".join(f"                  public static Brush {c} {{ get {{ return new SolidBrush({color_expr(c)}); }} }}" for c in all_named_colors)
           pens_props = "\n".join(f"                  public static Pen {c} {{ get {{ return new Pen({color_expr(c)}); }} }}" for c in all_named_colors)
 
-          gdi_shim_cs = rf'''using System;
+          gdi_shim_cs = rf'''#pragma warning disable CS1591
+          using System;
           using System.Collections.Generic;
           using System.Drawing;
           using System.IO;
@@ -1699,25 +1701,34 @@ jobs:
                   print(f"Patched Android compatibility in: {cs_file}")
                   open(cs_file, 'w', encoding='utf-8').write(patched)
 
-          # Patch langsung LibRender2 (OpenGlString & BaseRenderer) agar tidak pernah NullReferenceException pada Fonts
-          fonts_cs_files = glob.glob('src-openbve/source/LibRender2/**/OpenGlFonts.cs', recursive=True)
-          fonts_ctor_args = "currentHost, this, \"SansSerif\""
+          # Patch langsung LibRender2 (OpenGlString & BaseRenderer) dengan kelas asli LibRender2.Text.Fonts
+          br_files = glob.glob('src-openbve/source/LibRender2/**/BaseRenderer.cs', recursive=True)
+          br_text = open(br_files[0], encoding='utf-8', errors='ignore').read() if br_files else ""
+          m_host_fld = re.search(r'\b(?:protected|public|internal|private)\s+(?:readonly\s+)?(?:[\w.]+\.)?HostInterface\s+(\w+)\s*[;{=]', br_text)
+          m_opts_fld = re.search(r'\b(?:protected|public|internal|private)\s+(?:readonly\s+)?(?:[\w.]+\.)?BaseOptions\s+(\w+)\s*[;{=]', br_text)
+          m_fs_fld = re.search(r'\b(?:protected|public|internal|private)\s+(?:readonly\s+)?(?:[\w.]+\.)?FileSystem\s+(\w+)\s*[;{=]', br_text)
+          host_member = m_host_fld.group(1) if m_host_fld else "currentHost"
+          opts_member = m_opts_fld.group(1) if m_opts_fld else "currentOptions"
+          fs_member = m_fs_fld.group(1) if m_fs_fld else "fileSystem"
+
+          fonts_cs_files = glob.glob('src-openbve/source/LibRender2/**/Fonts.cs', recursive=True)
+          fonts_ctor_args = f"{host_member}, this, \"SansSerif\""
           if fonts_cs_files:
               fsrc = open(fonts_cs_files[0], encoding='utf-8', errors='ignore').read()
-              m_fctor = re.search(r'public\s+OpenGlFonts\s*\(([^)]*)\)', fsrc)
+              m_fctor = re.search(r'public\s+Fonts\s*\(([^)]*)\)', fsrc)
               if m_fctor:
                   fargs = []
                   for p in [x.strip() for x in m_fctor.group(1).split(',') if x.strip()]:
                       ptype = p.split()[0]
-                      if 'HostInterface' in ptype: fargs.append('currentHost')
+                      if 'HostInterface' in ptype: fargs.append(host_member)
                       elif 'BaseRenderer' in ptype: fargs.append('this')
-                      elif 'BaseOptions' in ptype: fargs.append('currentOptions')
-                      elif 'FileSystem' in ptype: fargs.append('fileSystem')
+                      elif 'BaseOptions' in ptype: fargs.append(opts_member)
+                      elif 'FileSystem' in ptype: fargs.append(fs_member)
                       elif ptype == 'string': fargs.append('"SansSerif"')
                       elif ptype == 'bool': fargs.append('false')
                       else: fargs.append('default!')
                   fonts_ctor_args = ", ".join(fargs)
-                  print(f"[LibRender2 Patch] Detected OpenGlFonts ctor args: ({fonts_ctor_args})")
+                  print(f"[LibRender2 Patch] Detected LibRender2.Text.Fonts ctor args: ({fonts_ctor_args})")
 
           for ogl_str_cs in glob.glob('src-openbve/source/LibRender2/**/OpenGlString.cs', recursive=True):
               ssrc = open(ogl_str_cs, encoding='utf-8', errors='ignore').read()
@@ -1733,11 +1744,11 @@ jobs:
                       open(ogl_str_cs, 'w', encoding='utf-8').write(ssrc_new)
                       print(f"[LibRender2 Patch] Guarded OpenGlString ctor in {ogl_str_cs}")
 
-          for br_cs in glob.glob('src-openbve/source/LibRender2/**/BaseRenderer.cs', recursive=True):
+          for br_cs in br_files:
               bsrc = open(br_cs, encoding='utf-8', errors='ignore').read()
               bsrc_new = re.sub(
                   r'(public\s+(?:virtual\s+)?void\s+Initialize\s*\(\s*\)\s*\{)',
-                  rf'\1\n            if (this.Fonts == null) {{ try {{ this.Fonts = new LibRender2.Text.OpenGlFonts({fonts_ctor_args}); }} catch {{ }} }}',
+                  rf'\1\n            if (this.Fonts == null) {{ try {{ this.Fonts = new LibRender2.Text.Fonts({fonts_ctor_args}); }} catch {{ }} }}',
                   bsrc,
                   count=1
               )
@@ -1961,7 +1972,7 @@ jobs:
                   {
                       if (f.IsLiteral) continue;
                       Console.WriteLine($"[BaseRenderer field] {f.FieldType.FullName} {f.Name} (readonly={f.IsInitOnly}, private={f.IsPrivate})");
-                      if (f.FieldType.Name == "OpenGlFonts" || f.FieldType.Name == "Lighting")
+                      if (f.FieldType.Name == "Fonts" || f.FieldType.Name == "OpenGlFonts" || f.FieldType.Name == "Lighting")
                       {
                           var ctor = f.FieldType.GetConstructors(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)
                               .OrderBy(c => c.GetParameters().Length)

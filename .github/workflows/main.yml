@@ -1,4 +1,4 @@
-Name: Build OpenBVE Android APK
+name: Build OpenBVE Android APK
 
 on:
   push:

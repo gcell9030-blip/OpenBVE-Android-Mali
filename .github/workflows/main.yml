@@ -1911,8 +1911,6 @@ jobs:
                   {
                       if (m.Name != "RegisterTexture" || !m.IsVirtual || m.IsAbstract) continue;
                       var ps = m.GetParameters();
-                      Console.WriteLine($"[HostInterface] virtual {m.ReturnType.Name} RegisterTexture({string.Join(", ", ps.Select(p => (p.ParameterType.IsByRef ? (p.IsOut ? "out " : "ref ") : "") + p.ParameterType.Name + " " + p.Name))})");
-
                       string access = m.IsPublic ? "public" : "protected";
                       string retType = FormatType(m.ReturnType);
                       string paramDecl = string.Join(", ", ps.Select(p =>
@@ -1921,7 +1919,9 @@ jobs:
                           return $"{mod}{FormatType(p.ParameterType)} @{p.Name}";
                       }));
 
-                      var outInits = new List<string>();
+                      sb.AppendLine($"            {access} override {retType} RegisterTexture({paramDecl})");
+                      sb.AppendLine("            {");
+
                       ParameterInfo? outTexParam = null;
                       ParameterInfo? texParamsParam = null;
 
@@ -1930,7 +1930,7 @@ jobs:
                           Type elemType = p.ParameterType.IsByRef ? p.ParameterType.GetElementType()! : p.ParameterType;
                           if (p.ParameterType.IsByRef && p.IsOut)
                           {
-                              outInits.Add($"                @{p.Name} = default!;");
+                              sb.AppendLine($"                @{p.Name} = default!;");
                               if (elemType.Name == "Texture")
                                   outTexParam = p;
                           }
@@ -1940,7 +1940,6 @@ jobs:
                           }
                       }
 
-                      string outInitBlock = string.Join("\n", outInits);
                       string firstElemName = ps.Length >= 1
                           ? (ps[0].ParameterType.IsByRef ? ps[0].ParameterType.GetElementType()!.Name : ps[0].ParameterType.Name)
                           : "";
@@ -1948,55 +1947,41 @@ jobs:
                       if (firstElemName == "Bitmap")
                       {
                           string bmpArg = "@" + ps[0].Name;
-                          string paramCheck = texParamsParam != null
-                              ? $"if (res != null && @{texParamsParam.Name} != null) res = res.ApplyParameters(@{texParamsParam.Name});"
-                              : "";
-                          string assignOut = outTexParam != null ? $"                @{outTexParam.Name} = res!;" : "";
-                          string retStmt = m.ReturnType == typeof(bool)
-                              ? "                return res != null;"
-                              : (m.ReturnType == typeof(void) ? "" : "                return res!;");
-
-                          sb.AppendLine($@"            {access} override {retType} RegisterTexture({paramDecl})
-            {{
-{outInitBlock}
-                if ({bmpArg} == null) return {(m.ReturnType == typeof(bool) ? "false" : "null!")};
-                int w = {bmpArg}.Width;
-                int h = {bmpArg}.Height;
-                int[] pixels = {bmpArg}.Pixels;
-                byte[] rgba = new byte[w * h * 4];
-                for (int i = 0; i < pixels.Length; i++)
-                {{
-                    int c = pixels[i];
-                    rgba[i * 4 + 0] = (byte)((c >> 16) & 0xFF);
-                    rgba[i * 4 + 1] = (byte)((c >> 8) & 0xFF);
-                    rgba[i * 4 + 2] = (byte)(c & 0xFF);
-                    rgba[i * 4 + 3] = (byte)((c >> 24) & 0xFF);
-                }}
-                var res = CreateTextureFromRgba(w, h, rgba);
-                {paramCheck}
-{assignOut}
-{retStmt}
-            }}");
+                          sb.AppendLine($"                if ({bmpArg} == null) return {(m.ReturnType == typeof(bool) ? "false" : "null!")};");
+                          sb.AppendLine($"                int w = {bmpArg}.Width;");
+                          sb.AppendLine($"                int h = {bmpArg}.Height;");
+                          sb.AppendLine($"                int[] pixels = {bmpArg}.Pixels;");
+                          sb.AppendLine("                byte[] rgba = new byte[w * h * 4];");
+                          sb.AppendLine("                for (int i = 0; i < pixels.Length; i++)");
+                          sb.AppendLine("                {");
+                          sb.AppendLine("                    int c = pixels[i];");
+                          sb.AppendLine("                    rgba[i * 4 + 0] = (byte)((c >> 16) & 0xFF);");
+                          sb.AppendLine("                    rgba[i * 4 + 1] = (byte)((c >> 8) & 0xFF);");
+                          sb.AppendLine("                    rgba[i * 4 + 2] = (byte)(c & 0xFF);");
+                          sb.AppendLine("                    rgba[i * 4 + 3] = (byte)((c >> 24) & 0xFF);");
+                          sb.AppendLine("                }");
+                          sb.AppendLine("                var res = CreateTextureFromRgba(w, h, rgba);");
+                          if (texParamsParam != null)
+                              sb.AppendLine($"                if (res != null && @{texParamsParam.Name} != null) {{ try {{ res = res.ApplyParameters(@{texParamsParam.Name}); }} catch {{ }} }}");
+                          if (outTexParam != null)
+                              sb.AppendLine($"                @{outTexParam.Name} = res!;");
+                          if (m.ReturnType == typeof(bool))
+                              sb.AppendLine("                return res != null;");
+                          else if (m.ReturnType != typeof(void))
+                              sb.AppendLine("                return res!;");
                       }
                       else if (firstElemName == "Texture")
                       {
                           string texArg = "@" + ps[0].Name;
-                          string paramCheck = texParamsParam != null
-                              ? $"if (res != null && @{texParamsParam.Name} != null) res = res.ApplyParameters(@{texParamsParam.Name});"
-                              : "";
-                          string assignOut = outTexParam != null ? $"                @{outTexParam.Name} = res!;" : "";
-                          string retStmt = m.ReturnType == typeof(bool)
-                              ? "                return res != null;"
-                              : (m.ReturnType == typeof(void) ? "" : "                return res!;");
-
-                          sb.AppendLine($@"            {access} override {retType} RegisterTexture({paramDecl})
-            {{
-{outInitBlock}
-                var res = {texArg};
-                {paramCheck}
-{assignOut}
-{retStmt}
-            }}");
+                          sb.AppendLine($"                var res = {texArg};");
+                          if (texParamsParam != null)
+                              sb.AppendLine($"                if (res != null && @{texParamsParam.Name} != null) {{ try {{ res = res.ApplyParameters(@{texParamsParam.Name}); }} catch {{ }} }}");
+                          if (outTexParam != null)
+                              sb.AppendLine($"                @{outTexParam.Name} = res!;");
+                          if (m.ReturnType == typeof(bool))
+                              sb.AppendLine("                return res != null;");
+                          else if (m.ReturnType != typeof(void))
+                              sb.AppendLine("                return res!;");
                       }
                       else
                       {
@@ -2006,8 +1991,10 @@ jobs:
                               return $"{mod}@{p.Name}";
                           }));
                           string retPrefix = m.ReturnType == typeof(void) ? "" : "return ";
-                          sb.AppendLine($"            {access} override {retType} RegisterTexture({paramDecl}) {{ {retPrefix}base.RegisterTexture({callArgs}); }}");
+                          sb.AppendLine($"                {retPrefix}base.RegisterTexture({callArgs});");
                       }
+
+                      sb.AppendLine("            }");
                   }
                   return sb.ToString();
               }
@@ -2264,18 +2251,18 @@ jobs:
                   var calls = new List<string>();
 
                   calls.Add(@"                if (Camera != null)
-                {
-                    UpdateViewport((global::LibRender2.Viewports.ViewportChangeMode)0);
-                    var pos = Camera.AbsolutePosition;
-                    var dir = Camera.AbsoluteDirection;
-                    var up = Camera.AbsoluteUp;
-                    var view = global::OpenTK.Matrix4d.LookAt(
-                        pos.X, pos.Y, -pos.Z,
-                        pos.X + dir.X, pos.Y + dir.Y, -(pos.Z + dir.Z),
-                        up.X, up.Y, -up.Z);
-                    global::OpenTK.Graphics.OpenGL.GL.MatrixMode(global::OpenTK.Graphics.OpenGL.MatrixMode.Modelview);
-                    global::OpenTK.Graphics.OpenGL.GL.LoadMatrix(ref view);
-                }");
+                      {
+                          UpdateViewport((global::LibRender2.Viewports.ViewportChangeMode)0);
+                          var pos = Camera.AbsolutePosition;
+                          var dir = Camera.AbsoluteDirection;
+                          var up = Camera.AbsoluteUp;
+                          var view = global::OpenTK.Matrix4d.LookAt(
+                              pos.X, pos.Y, -pos.Z,
+                              pos.X + dir.X, pos.Y + dir.Y, -(pos.Z + dir.Z),
+                              up.X, up.Y, -up.Z);
+                          global::OpenTK.Graphics.OpenGL.GL.MatrixMode(global::OpenTK.Graphics.OpenGL.MatrixMode.Modelview);
+                          global::OpenTK.Graphics.OpenGL.GL.LoadMatrix(ref view);
+                      }");
 
                   var visProp = renType.GetProperty("VisibleObjects", flags);
                   if (visProp != null)

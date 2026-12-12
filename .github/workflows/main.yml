@@ -2028,7 +2028,7 @@ jobs:
                       sb.AppendLine($"            {access} override {retType} {m.Name}({paramDecl})");
                       sb.AppendLine("            {");
                       sb.AppendLine($"                string _msg = {msgExpr};");
-                      sb.AppendLine($"                string _tag = ({tagExpr})?.ToString() ?? \"{m.Name}\";");
+                      sb.AppendLine($"                string _tag = ((object?)({tagExpr}))?.ToString() ?? \"{m.Name}\";");
                       sb.AppendLine($"                CrashLogger.Log($\"[HOST_{m.Name}] ({{_tag}}) {{_msg}}\");");
                       sb.AppendLine("                if (!string.IsNullOrWhiteSpace(_msg)) OpenBveEngineBridge.LastHostError = _msg;");
                       if (m.ReturnType != typeof(void))

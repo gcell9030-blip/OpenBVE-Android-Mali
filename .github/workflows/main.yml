@@ -245,7 +245,16 @@ jobs:
                   r'for (AudioDeviceInfo \2 : \1) { if (\2.getId() == \3) return \2; } return null;',
                   s
               )
+              s = re.sub(
+                  r'return\s+Arrays\.stream\(([^;]+?)\)\s*\.mapToInt\(AudioDeviceInfo::getId\)\s*\.toArray\(\);',
+                  r'AudioDeviceInfo[] _devs = \1; int[] _ids = new int[_devs.length]; for (int _i = 0; _i < _devs.length; _i++) { _ids[_i] = _devs[_i].getId(); } return _ids;',
+                  s
+              )
               open(jf, 'w', encoding='utf-8').write(s)
+              code_only = re.sub(r'//.*', '', re.sub(r'/\*.*?\*/', '', s, flags=re.DOTALL))
+              for token in ('->', '::', 'Arrays.stream'):
+                  if token in code_only:
+                      raise RuntimeError(f"Remaining {token} in {jf}")
           csproj = os.path.join(ws, 'app', 'OpenBveAndroid.csproj')
           txt = open(csproj, encoding='utf-8').read()
           if 'AndroidJavaSource' not in txt:

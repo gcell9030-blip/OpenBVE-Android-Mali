@@ -1736,11 +1736,20 @@ jobs:
                   r'(\1?.Fonts != null ? \1.Fonts.\2 : null!)',
                   ssrc
               )
-              ssrc_new = re.sub(
-                  r'(public\s+(?:virtual\s+|override\s+)?void\s+Draw\s*\([^)]*\)\s*\{)',
-                  r'\1\n            if (Font == null || Renderer == null) return;',
-                  ssrc_new
-              )
+              m_font_fld = re.search(r'\b(?:private|internal|protected|public)\s+(?:readonly\s+)?OpenGlFont\s+(\w+)\s*;', ssrc_new)
+              m_ren_fld = re.search(r'\b(?:private|internal|protected|public)\s+(?:readonly\s+)?BaseRenderer\s+(\w+)\s*;', ssrc_new)
+              guards = []
+              if m_font_fld:
+                  guards.append(f"this.{m_font_fld.group(1)} == null")
+              if m_ren_fld:
+                  guards.append(f"this.{m_ren_fld.group(1)} == null")
+              if guards:
+                  guard_stmt = f"if ({' || '.join(guards)}) return;"
+                  ssrc_new = re.sub(
+                      r'(public\s+(?:virtual\s+|override\s+)?void\s+Draw\s*\([^)]*\)\s*\{)',
+                      rf'\1\n            {guard_stmt}',
+                      ssrc_new
+                  )
               if ssrc_new != ssrc:
                   open(ogl_str_cs, 'w', encoding='utf-8').write(ssrc_new)
                   print(f"Patched null-safe Fonts guard into: {ogl_str_cs}")

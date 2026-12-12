@@ -255,6 +255,7 @@ jobs:
               for token in ('->', '::', 'Arrays.stream'):
                   if token in code_only:
                       raise RuntimeError(f"Remaining {token} in {jf}")
+          print("SDLAudioManager.java patched OK (0 streams left)")
           csproj = os.path.join(ws, 'app', 'OpenBveAndroid.csproj')
           txt = open(csproj, encoding='utf-8').read()
           if 'AndroidJavaSource' not in txt:

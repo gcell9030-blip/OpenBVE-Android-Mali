@@ -1929,7 +1929,10 @@ jobs:
                                   else if (p.ParameterType == typeof(bool)) args.Add("false");
                                   else args.Add("default!");
                               }
-                              sb.AppendLine($"                if (this.{f.Name} == null) this.{f.Name} = new {FormatType(f.FieldType)}({string.Join(", ", args)});");
+                              if (ctor.IsPublic)
+                                  sb.AppendLine($"                if (this.{f.Name} == null) this.{f.Name} = new {FormatType(f.FieldType)}({string.Join(", ", args)});");
+                              else
+                                  sb.AppendLine($"                if (this.{f.Name} == null) this.{f.Name} = ({FormatType(f.FieldType)}?)System.Activator.CreateInstance(typeof({FormatType(f.FieldType)}), System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance, null, new object?[] {{ {string.Join(", ", args)} }}, null);");
                           }
                       }
                   }

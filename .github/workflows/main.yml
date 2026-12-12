@@ -1735,27 +1735,45 @@ jobs:
 
           for ogl_str_cs in glob.glob('src-openbve/source/LibRender2/**/OpenGlString.cs', recursive=True):
               ssrc = open(ogl_str_cs, encoding='utf-8', errors='ignore').read()
-              m_sctor = re.search(r'public\s+OpenGlString\s*\(\s*BaseRenderer\s+(\w+)\s*\)', ssrc)
+              m_sctor = re.search(r'\bOpenGlString\s*\([^)]*\bBaseRenderer\s+(\w+)', ssrc)
+              ssrc_new = ssrc
               if m_sctor:
                   rparam = m_sctor.group(1)
                   ssrc_new = re.sub(
                       rf'\b{re.escape(rparam)}\.Fonts\.(\w+)',
                       rf'({rparam}?.Fonts != null ? {rparam}.Fonts.\1 : null!)',
-                      ssrc
+                      ssrc_new
                   )
-                  if ssrc_new != ssrc:
-                      open(ogl_str_cs, 'w', encoding='utf-8').write(ssrc_new)
+              ssrc_new = re.sub(
+                  r'(public\s+(?:virtual\s+|override\s+)?void\s+Draw\s*\([^{]*\{)',
+                  r'\1\n            if (this.Font == null) return;',
+                  ssrc_new
+              )
+              if ssrc_new != ssrc:
+                  open(ogl_str_cs, 'w', encoding='utf-8').write(ssrc_new)
+                  print(f"Patched null-safe Fonts guard in: {ogl_str_cs}")
 
           for br_cs in br_files:
               bsrc = open(br_cs, encoding='utf-8', errors='ignore').read()
+              init_guard = f'''
+            if (this.Fonts == null)
+            {{
+                try {{ this.Fonts = new LibRender2.Text.Fonts({fonts_ctor_args}); }}
+                catch (System.Exception fex)
+                {{
+                    try {{ {host_member}?.AddMessage(OpenBveApi.Interface.MessageType.Warning, false, "Fonts init fallback: " + fex.Message); }} catch {{ }}
+                    this.Fonts = (LibRender2.Text.Fonts)System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(typeof(LibRender2.Text.Fonts));
+                }}
+            }}'''
               bsrc_new = re.sub(
                   r'(public\s+(?:virtual\s+)?void\s+Initialize\s*\(\s*\)\s*\{)',
-                  rf'\1\n            if (this.Fonts == null) {{ try {{ this.Fonts = new LibRender2.Text.Fonts({fonts_ctor_args}); }} catch {{ }} }}',
+                  r'\1' + init_guard,
                   bsrc,
                   count=1
               )
               if bsrc_new != bsrc:
                   open(br_cs, 'w', encoding='utf-8').write(bsrc_new)
+                  print(f"Patched BaseRenderer.Initialize Fonts guard in: {br_cs}")
 
           for csproj in glob.glob('src-openbve/source/Plugins/**/*.csproj', recursive=True):
               txt = open(csproj, encoding='utf-8').read()
@@ -1948,6 +1966,8 @@ jobs:
                       {
                           if (memberName == "UseNewRenderer" || memberName == "ForceForwardsCompatibleContext")
                               sb.AppendLine($"                {memberName} = false;");
+                          else if (memberName == "ForceLegacyOpenGL")
+                              sb.AppendLine($"                {memberName} = true;");
                       }
                       else if (memberType == typeof(string))
                       {
@@ -2229,7 +2249,6 @@ jobs:
           python3 - << 'EOF'
           import glob, os, re
 
-          # Hanya tambahkan OpenTK*.dll ke OpenBveAndroid.csproj (project OpenBVE sudah terhubung via <ProjectReference>)
           opentk_dlls = glob.glob('src-openbve/packages/**/OpenTK*.dll', recursive=True)
           csproj_path = 'app/OpenBveAndroid.csproj'
           csproj_txt = open(csproj_path, encoding='utf-8').read()
@@ -2262,6 +2281,7 @@ jobs:
           opts_src = find_class_src('BaseOptions', 'OpenBveApi')
           set_view_dist = "options.ViewingDistance = viewDist;" if "ViewingDistance" in opts_src else ""
           set_old_ren = "options.UseNewRenderer = false;" if "UseNewRenderer" in opts_src else ""
+          set_legacy_gl = "options.ForceLegacyOpenGL = true;" if "ForceLegacyOpenGL" in opts_src else ""
 
           cr_src = find_class_src('CurrentRoute', 'RouteManager2')
           cr_init = "currentRoute = new CurrentRoute(host, renderer);" if re.search(r'public\s+CurrentRoute\s*\(\s*HostInterface\s+\w+\s*,\s*BaseRenderer', cr_src) else "currentRoute = new CurrentRoute(renderer);"
@@ -2424,6 +2444,7 @@ jobs:
                       options = new AndroidOptions();
                       {set_view_dist}
                       {set_old_ren}
+                      {set_legacy_gl}
 
                       renderer = new AndroidRenderer(host, options, fs);
                       host.Renderer = renderer;

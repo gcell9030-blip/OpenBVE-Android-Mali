@@ -181,6 +181,9 @@ jobs:
               <OutputType>Exe</OutputType>
               <TargetFramework>net8.0</TargetFramework>
             </PropertyGroup>
+            <ItemGroup>
+              <PackageReference Include="System.Drawing.Common" Version="8.0.10" />
+            </ItemGroup>
           </Project>
           EOF
 
@@ -281,10 +284,13 @@ jobs:
 
               static string BuildNativeTextureFactory(Type texType)
               {
-                  foreach (var c in texType.GetConstructors(BindingFlags.Public | BindingFlags.Instance))
+                  var pfType = texType.Assembly.GetType("OpenBveApi.Textures.PixelFormat");
+                  string pfMember = "RGBAlpha";
+                  if (pfType != null)
                   {
-                      var ps = c.GetParameters();
-                      Console.WriteLine($"Texture ctor: ({string.Join(", ", ps.Select(p => p.ParameterType.Name + " " + p.Name))})");
+                      var names = Enum.GetNames(pfType);
+                      Console.WriteLine("PixelFormat values: " + string.Join(", ", names));
+                      pfMember = names.FirstOrDefault(n => n.Contains("Alpha") || n.Contains("RGBA")) ?? names.Last();
                   }
 
                   var bestCtor = texType.GetConstructors(BindingFlags.Public | BindingFlags.Instance)
@@ -294,16 +300,16 @@ jobs:
                           return ps.Length >= 4 &&
                                  ps[0].ParameterType == typeof(int) &&
                                  ps[1].ParameterType == typeof(int) &&
-                                 ps[2].ParameterType == typeof(int) &&
+                                 ps[2].ParameterType.Name == "PixelFormat" &&
                                  ps[3].ParameterType == typeof(byte[]);
                       });
 
                   if (bestCtor == null)
                       return "return null;";
 
-                  var args = new List<string> { "w", "h", "32", "rgba" };
+                  var args = new List<string> { "w", "h", $"global::OpenBveApi.Textures.PixelFormat.{pfMember}", "rgba" };
                   foreach (var p in bestCtor.GetParameters().Skip(4))
-                      args.Add("default!");
+                      args.Add($"({FormatType(p.ParameterType)}?)null!");
 
                   return $@"using var bmp = global::Android.Graphics.BitmapFactory.DecodeFile(path);
                       if (bmp == null) return null;
@@ -334,9 +340,6 @@ jobs:
                       var visMethods = visProp.PropertyType.GetMethods(BindingFlags.Public | BindingFlags.Instance)
                           .Where(m => !m.IsSpecialName)
                           .ToList();
-
-                      foreach (var vm in visMethods.Where(m => m.DeclaringType == visProp.PropertyType))
-                          Console.WriteLine($"VisibleObjects method: {vm.Name}({string.Join(", ", vm.GetParameters().Select(p => p.ParameterType.Name))})");
 
                       var updateVis = visMethods.FirstOrDefault(m =>
                           m.Name == "UpdateVisibility" &&
@@ -471,6 +474,7 @@ jobs:
               }}
           }}
           ");
+                  Console.WriteLine("AndroidOverrides.g.cs generated successfully.");
               }
           }
           EOF
@@ -480,15 +484,18 @@ jobs:
           python3 - << 'EOF'
           import glob, os, re
 
-          opentk_dlls = glob.glob('src-openbve/packages/**/OpenTK*.dll', recursive=True)
+          extra_dlls = glob.glob('src-openbve/packages/**/OpenTK*.dll', recursive=True) + glob.glob('src-openbve/bin_release/*.dll')
           csproj_path = 'app/OpenBveAndroid.csproj'
           csproj_txt = open(csproj_path, encoding='utf-8').read()
           refs = []
-          for dll in opentk_dlls:
+          seen = set()
+          for dll in extra_dlls:
               abs_dll = os.path.abspath(dll)
               name = os.path.splitext(os.path.basename(dll))[0]
-              if name not in csproj_txt:
-                  refs.append(f'    <Reference Include="{name}"><HintPath>{abs_dll}</HintPath></Reference>')
+              if name in seen or name in csproj_txt or name.startswith('System.') or name.startswith('Microsoft.'):
+                  continue
+              seen.add(name)
+              refs.append(f'    <Reference Include="{name}"><HintPath>{abs_dll}</HintPath></Reference>')
           if refs:
               csproj_txt = csproj_txt.replace('</Project>', '  <ItemGroup>\n' + '\n'.join(refs) + '\n  </ItemGroup>\n</Project>')
               open(csproj_path, 'w', encoding='utf-8').write(csproj_txt)

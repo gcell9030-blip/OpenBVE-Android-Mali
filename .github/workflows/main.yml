@@ -235,6 +235,8 @@ jobs:
               txt = txt.replace('</Project>', '  <ItemGroup>\n    <PackageReference Include="System.Drawing.Common" Version="8.0.10" />\n  </ItemGroup>\n</Project>')
           if 'System.Text.Encoding.CodePages' not in txt:
               txt = txt.replace('</Project>', '  <ItemGroup>\n    <PackageReference Include="System.Text.Encoding.CodePages" Version="8.0.0" />\n  </ItemGroup>\n</Project>')
+          if '<AndroidIncludeDebugSymbols>' not in txt:
+              txt = txt.replace('</Project>', '  <PropertyGroup>\n    <AndroidIncludeDebugSymbols>true</AndroidIncludeDebugSymbols>\n    <DebugType>embedded</DebugType>\n  </PropertyGroup>\n</Project>')
           open(csproj, 'w', encoding='utf-8').write(txt)
           EOF
 
@@ -1944,6 +1946,7 @@ jobs:
               txt = re.sub(r'<PostBuildEvent>.*?</PostBuildEvent>', '', txt, flags=re.DOTALL)
               txt = re.sub(r'<DebugType>[^<]+</DebugType>', '<DebugType>embedded</DebugType>', txt)
               txt = re.sub(r'<DebugSymbols>false</DebugSymbols>', '<DebugSymbols>true</DebugSymbols>', txt, flags=re.IGNORECASE)
+              txt = txt.replace('</Project>', '  <PropertyGroup>\n    <DebugType>embedded</DebugType>\n    <DebugSymbols>true</DebugSymbols>\n  </PropertyGroup>\n</Project>')
               open(csproj, 'w', encoding='utf-8').write(txt)
           os.makedirs('/tmp/nuget-cache', exist_ok=True)
           pkgs = set()
@@ -2257,6 +2260,30 @@ jobs:
                       if (m.ReturnType != typeof(void))
                           sb.AppendLine("                return default!;");
                       sb.AppendLine("            }");
+                  }
+                  return sb.ToString();
+              }
+
+              static string BuildHostTextureInit(Type hostType)
+              {
+                  var sb = new StringBuilder();
+                  const BindingFlags flags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance;
+                  for (Type? cur = hostType; cur != null && cur != typeof(object); cur = cur.BaseType)
+                  {
+                      foreach (var f in cur.GetFields(flags | BindingFlags.DeclaredOnly))
+                      {
+                          if (!f.IsLiteral && !f.IsInitOnly && f.FieldType.Name == "Texture")
+                          {
+                              sb.AppendLine($"                try {{ var _ft = typeof({FormatType(cur)}).GetField(\"{f.Name}\", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.DeclaredOnly); if (_ft != null && _ft.GetValue(this) == null) _ft.SetValue(this, CreateTextureFromRgba(1, 1, new byte[] {{ 255, 255, 255, 255 }})); }} catch {{ }}");
+                          }
+                      }
+                      foreach (var p in cur.GetProperties(flags | BindingFlags.DeclaredOnly))
+                      {
+                          if (p.CanWrite && p.GetIndexParameters().Length == 0 && p.PropertyType.Name == "Texture")
+                          {
+                              sb.AppendLine($"                try {{ var _pt = typeof({FormatType(cur)}).GetProperty(\"{p.Name}\", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.DeclaredOnly); if (_pt != null && _pt.GetValue(this) == null) _pt.SetValue(this, CreateTextureFromRgba(1, 1, new byte[] {{ 255, 255, 255, 255 }})); }} catch {{ }}");
+                          }
+                      }
                   }
                   return sb.ToString();
               }
@@ -2600,6 +2627,19 @@ jobs:
 
                   string memberInits = BuildAllNullMembersInit(routeType, allEngineTypes, "cr", "ren", "cr");
 
+                  var trackType = routeType.Assembly.GetTypes().FirstOrDefault(t => t.Name == "Track" && !t.IsAbstract);
+                  string trackZeroInit = "";
+                  if (trackType != null && trackType.GetConstructor(Type.EmptyTypes) != null)
+                  {
+                      trackZeroInit = $@"
+                      try
+                      {{
+                          if (cr.Tracks != null && !cr.Tracks.ContainsKey(0))
+                              cr.Tracks[0] = new {FormatType(trackType)}();
+                      }}
+                      catch {{ }}";
+                  }
+
                   var attachRouteToRen = new StringBuilder();
                   const BindingFlags flags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance;
                   for (Type? cur = renType; cur != null && cur != typeof(object); cur = cur.BaseType)
@@ -2618,6 +2658,7 @@ jobs:
 
                   return $@"var cr = new {FormatType(routeType)}({string.Join(", ", args)});
           {memberInits}
+          {trackZeroInit}
           {attachRouteToRen}
                       return cr;";
               }
@@ -2640,7 +2681,7 @@ jobs:
                           return ps.Length >= 4 &&
                                  ps[0].ParameterType == typeof(int) &&
                                  ps[1].ParameterType == typeof(int) &&
-                                 ps[2].ParameterType.Name == "PixelFormat" &&
+                                 (ps[2].ParameterType == typeof(int) || ps[2].ParameterType.Name == "PixelFormat") &&
                                  ps[3].ParameterType == typeof(byte[]);
                       });
 
@@ -2657,8 +2698,13 @@ jobs:
                               t.GetConstructor(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance, null, Type.EmptyTypes, null) != null);
                   }
 
-                  var args = new List<string> { "w", "h", $"global::OpenBveApi.Textures.PixelFormat.{pfMember}", "rgba" };
-                  foreach (var p in bestCtor.GetParameters().Skip(4))
+                  var ctorParams = bestCtor.GetParameters();
+                  string thirdArg = ctorParams[2].ParameterType == typeof(int)
+                      ? "32"
+                      : $"global::OpenBveApi.Textures.PixelFormat.{pfMember}";
+
+                  var args = new List<string> { "w", "h", thirdArg, "rgba" };
+                  foreach (var p in ctorParams.Skip(4))
                   {
                       if (originBase != null && p.ParameterType.IsAssignableFrom(originBase) && rawOriginType != null)
                       {
@@ -2790,6 +2836,7 @@ jobs:
 
                   string hostMsgOverrides = BuildHostMessageOverrides(hostType, skipHost);
                   string hostObjOverrides = BuildHostObjectFactoryOverrides(hostType, routeAsm, skipHost);
+                  string hostTexInit = BuildHostTextureInit(hostType);
                   string hostOverrides = GenerateOverrides(hostType, skipHost, true);
                   string regTexOverrides = BuildRegisterTextureOverrides(hostType);
                   string optsOverrides = GenerateOverrides(optsType, new HashSet<string>());
@@ -2895,6 +2942,10 @@ jobs:
 
                   private partial class AndroidHost
                   {{
+                      public void InitAndroidHostTextures()
+                      {{
+          {hostTexInit}
+                      }}
           {hostMsgOverrides}
           {hostObjOverrides}
           {regTexOverrides}
@@ -3129,6 +3180,7 @@ jobs:
                       encoding ??= Encoding.UTF8;
 
                       host = new AndroidHost(texPlugins, objPlugins, sndPlugins);
+                      host.InitAndroidHostTextures();
 
                       string appBase = System.Environment.GetFolderPath(System.Environment.SpecialFolder.Personal);
                       string settingsDir = System.IO.Path.Combine(appBase, "Settings");
@@ -3152,7 +3204,8 @@ jobs:
                           }}
                       }}
                       catch {{ }}
-                      CrashLogger.Log("Step 3a: FileSystem ready");
+                      string compatDir = System.IO.Path.Combine(dataFolder ?? "", "Compatibility");
+                      CrashLogger.Log($"Step 3a: FileSystem ready | Data={{dataFolder}} (exists={{Directory.Exists(dataFolder)}}) | Compat={{Directory.Exists(compatDir)}}");
 
                       options = new AndroidOptions(host);
                       {set_view_dist}
@@ -3209,7 +3262,7 @@ jobs:
                       string objectDir = FindChildDirIgnoreCase(railwayDir, "Object") ?? System.IO.Path.Combine(railwayDir, "Object");
                       string soundDir = FindChildDirIgnoreCase(railwayDir, "Sound") ?? System.IO.Path.Combine(railwayDir, "Sound");
 
-                      CrashLogger.Log($"Step 4a: Parsing route {{System.IO.Path.GetFileName(routePath)}} | Obj={{objectDir}} (exists={{Directory.Exists(objectDir)}}) | Snd={{soundDir}} (exists={{Directory.Exists(soundDir)}})");
+                      CrashLogger.Log($"Step 4a: Parsing route {{System.IO.Path.GetFileName(routePath)}} | Train={{trainPath}} (exists={{Directory.Exists(trainPath) || File.Exists(trainPath)}}) | Obj={{objectDir}} (exists={{Directory.Exists(objectDir)}}) | Snd={{soundDir}} (exists={{Directory.Exists(soundDir)}})");
                       bool ok = rPlugin.LoadRoute(routePath, encoding, trainPath,
                           objectDir,
                           soundDir,

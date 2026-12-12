@@ -260,10 +260,12 @@ jobs:
 
       - name: Unduh Source Code OpenBVE, Patch Android Compatibility & Restore NuGet
         run: |
+          sudo rm -f /etc/apt/sources.list.d/*microsoft*
+          sudo sed -i '/packages\.microsoft\.com/d' /etc/apt/sources.list /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources 2>/dev/null || true
           sudo apt-get update && sudo apt-get install -y mono-devel
           git clone --depth 1 https://github.com/leezer3/OpenBVE.git src-openbve
           mkdir -p app/Assets/Data
-          DATA_SRC=$(find src-openbve -maxdepth 3 -type d -name "Data" | head -n 1)
+          DATA_SRC=$(find src-openbve -type d -name "Data" | head -n 1)
           echo "Found OpenBVE Data folder: $DATA_SRC"
           if [ -n "$DATA_SRC" ] && [ -d "$DATA_SRC" ]; then
             cp -r "$DATA_SRC"/. app/Assets/Data/
@@ -2121,15 +2123,22 @@ jobs:
                   Type? rawOriginType = null;
                   if (originBase != null)
                   {
-                      rawOriginType = apiAsm.GetTypes().FirstOrDefault(t =>
-                          !t.IsAbstract && originBase.IsAssignableFrom(t) && t.GetConstructor(Type.EmptyTypes) != null);
+                      rawOriginType = apiAsm.GetTypes()
+                          .OrderByDescending(t => t.IsPublic)
+                          .FirstOrDefault(t => !t.IsAbstract && originBase.IsAssignableFrom(t) &&
+                              t.GetConstructor(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance, null, Type.EmptyTypes, null) != null);
                   }
 
                   var args = new List<string> { "w", "h", $"global::OpenBveApi.Textures.PixelFormat.{pfMember}", "rgba" };
                   foreach (var p in bestCtor.GetParameters().Skip(4))
                   {
                       if (originBase != null && p.ParameterType.IsAssignableFrom(originBase) && rawOriginType != null)
-                          args.Add($"new {FormatType(rawOriginType)}()");
+                      {
+                          if (rawOriginType.IsPublic)
+                              args.Add($"new {FormatType(rawOriginType)}()");
+                          else
+                              args.Add($"(global::OpenBveApi.Textures.TextureOrigin)System.Activator.CreateInstance(typeof(global::OpenBveApi.Textures.TextureOrigin).Assembly.GetType(\"{rawOriginType.FullName}\")!, true)!");
+                      }
                       else if (p.ParameterType.GetConstructor(Type.EmptyTypes) != null)
                           args.Add($"new {FormatType(p.ParameterType)}()");
                       else

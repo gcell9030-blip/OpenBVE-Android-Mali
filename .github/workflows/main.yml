@@ -188,20 +188,28 @@ jobs:
                           pos = start_args
               return code
 
+          android_exe_fallback = 'System.IO.Path.Combine(System.Environment.GetFolderPath(System.Environment.SpecialFolder.Personal), "OpenBve.exe")'
+
           for cs_file in glob.glob('src-openbve/source/**/*.cs', recursive=True):
               orig = open(cs_file, encoding='utf-8', errors='ignore').read()
               patched = strip_sync_names(orig)
+              patched = re.sub(
+                  r'\b(?:System\.Reflection\.)?Assembly\.GetEntryAssembly\s*\(\s*\)\.Location\b',
+                  android_exe_fallback,
+                  patched
+              )
+              patched = re.sub(
+                  r'\b(?:System\.Reflection\.)?Assembly\.GetExecutingAssembly\s*\(\s*\)\.Location\b',
+                  android_exe_fallback,
+                  patched
+              )
               patched = re.sub(
                   r'\b(?:System\.Reflection\.)?Assembly\.GetEntryAssembly\s*\(\s*\)',
                   '(System.Reflection.Assembly.GetEntryAssembly() ?? System.Reflection.Assembly.GetExecutingAssembly())',
                   patched
               )
               if os.path.basename(cs_file) == 'FileSystem.cs':
-                  patched = re.sub(
-                      r'(string\s+assemblyFile\s*=[^;]+;)',
-                      r'\1 if (string.IsNullOrEmpty(assemblyFile)) { string _ab = System.Environment.GetFolderPath(System.Environment.SpecialFolder.Personal); System.IO.Directory.CreateDirectory(_ab); assemblyFile = System.IO.Path.Combine(_ab, "OpenBve.exe"); }',
-                      patched
-                  )
+                  patched = patched.replace('SpecialFolder.CommonApplicationData', 'SpecialFolder.Personal')
               if patched != orig:
                   print(f"Patched Android compatibility in: {cs_file}")
                   open(cs_file, 'w', encoding='utf-8').write(patched)
@@ -726,6 +734,7 @@ jobs:
                       {fs_init}
                       fs.DataFolder = dataFolder;
                       fs.SettingsFolder = settingsDir;
+                      CrashLogger.Log("Step 3a: FileSystem ready");
 
                       options = new AndroidOptions();
                       {set_view_dist}
@@ -734,6 +743,7 @@ jobs:
                       renderer = new AndroidRenderer(host, options, fs);
                       host.Renderer = renderer;
                       {pre_init}
+                      CrashLogger.Log("Step 3b: Renderer initialized");
 
                       onProgress("3/4 Memuat plugin OpenBVE...");
                       LoadPlugins(host, fs, options);
@@ -761,6 +771,7 @@ jobs:
                       if (string.IsNullOrEmpty(railwayDir))
                           railwayDir = System.IO.Path.GetDirectoryName(System.IO.Path.GetDirectoryName(routePath)!) ?? "";
 
+                      CrashLogger.Log($"Step 4a: Parsing route {{System.IO.Path.GetFileName(routePath)}}");
                       bool ok = rPlugin.LoadRoute(routePath, encoding, trainPath,
                           System.IO.Path.Combine(railwayDir, "Object"),
                           System.IO.Path.Combine(railwayDir, "Sound"),
@@ -769,6 +780,7 @@ jobs:
                       if (!ok)
                           throw new Exception("Gagal mem-parsing file rute: " + System.IO.Path.GetFileName(routePath));
 
+                      CrashLogger.Log("Step 4b: Route parsed, finalizing renderer");
                       {post_init}
                       var startPos = new OpenBveApi.Math.Vector3(0, 2.8, 0);
                       var startDir = new OpenBveApi.Math.Vector3(0, 0, 1);

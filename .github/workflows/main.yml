@@ -1641,6 +1641,49 @@ jobs:
                           pos = start_args
               return code
 
+          def expose_catch_exceptions(code):
+              pat = re.compile(r'catch\s*\(\s*(?:System\.)?Exception\s+(\w+)\s*\)\s*\{')
+              pos = 0
+              while True:
+                  m = pat.search(code, pos)
+                  if not m:
+                      break
+                  ex_var = m.group(1)
+                  body_start = m.end()
+                  m_msg = re.search(r'AddMessage\s*\(', code[body_start:body_start + 500])
+                  if m_msg:
+                      call_open = body_start + m_msg.end() - 1
+                      depth = 1
+                      idx = call_open + 1
+                      in_str = False
+                      in_char = False
+                      esc = False
+                      while idx < len(code) and depth > 0:
+                          c = code[idx]
+                          if esc:
+                              esc = False
+                          elif c == '\\' and (in_str or in_char):
+                              esc = True
+                          elif c == '"' and not in_char:
+                              in_str = not in_str
+                          elif c == "'" and not in_str:
+                              in_char = not in_char
+                          elif not in_str and not in_char:
+                              if c == '(':
+                                  depth += 1
+                              elif c == ')':
+                                  depth -= 1
+                                  if depth == 0:
+                                      break
+                          idx += 1
+                      if depth == 0 and f'{ex_var}.GetType().Name' not in code[call_open:idx]:
+                          inject = f' + " | " + {ex_var}.GetType().Name + ": " + {ex_var}.Message + " @ " + ({ex_var}.StackTrace ?? "").Replace("\\r", " ").Replace("\\n", " ")'
+                          code = code[:idx] + inject + code[idx:]
+                          pos = idx + len(inject)
+                          continue
+                  pos = body_start
+              return code
+
           android_exe_fallback = 'System.IO.Path.Combine(System.Environment.GetFolderPath(System.Environment.SpecialFolder.Personal), "OpenBve.exe")'
 
           for cs_file in glob.glob('src-openbve/source/**/*.cs', recursive=True):
@@ -1649,6 +1692,8 @@ jobs:
                   continue
               orig = open(cs_file, encoding='utf-8', errors='ignore').read()
               patched = strip_sync_names(orig)
+              if '/Plugins/' in cs_file or bname == 'BaseRenderer.cs':
+                  patched = expose_catch_exceptions(patched)
               patched = re.sub(
                   r'\b(?:System\.Reflection\.)?Assembly\.GetEntryAssembly\s*\(\s*\)\.Location\b',
                   android_exe_fallback,
@@ -2685,7 +2730,7 @@ jobs:
               src = find_class_src(class_name, 'OpenBveApi')
               m = re.search(r'public\s+(?:abstract|virtual)\s+void\s+Load\s*\(([^)]*)\)', src)
               if not m:
-                  return "h, fs, opts"
+                  return "h, fs, opts, ren"
               args = []
               for p in m.group(1).split(','):
                   p = p.strip()
@@ -2696,7 +2741,7 @@ jobs:
                   if 'HostInterface' in ptype: args.append('h')
                   elif 'FileSystem' in ptype: args.append('fs')
                   elif 'BaseOptions' in ptype: args.append('opts')
-                  elif ptype == 'object': args.append('null!')
+                  elif ptype == 'object' or 'Renderer' in ptype: args.append('ren')
                   elif ptype == 'bool': args.append('false')
                   else: args.append('default!')
               return ", ".join(args)
@@ -2873,6 +2918,20 @@ jobs:
                       {fs_init}
                       fs.DataFolder = dataFolder;
                       fs.SettingsFolder = settingsDir;
+                      try
+                      {{
+                          foreach (var prop in fs.GetType().GetProperties(BindingFlags.Public | BindingFlags.Instance))
+                          {{
+                              if (prop.CanWrite && prop.PropertyType == typeof(string) && prop.GetIndexParameters().Length == 0 && prop.GetValue(fs) == null)
+                                  prop.SetValue(fs, appBase);
+                          }}
+                          foreach (var fld in fs.GetType().GetFields(BindingFlags.Public | BindingFlags.Instance))
+                          {{
+                              if (!fld.IsInitOnly && !fld.IsLiteral && fld.FieldType == typeof(string) && fld.GetValue(fs) == null)
+                                  fld.SetValue(fs, appBase);
+                          }}
+                      }}
+                      catch {{ }}
                       CrashLogger.Log("Step 3a: FileSystem ready");
 
                       options = new AndroidOptions(host);
@@ -2902,7 +2961,7 @@ jobs:
                       CrashLogger.Log("Step 3b: Renderer initialized");
 
                       onProgress("3/4 Memuat plugin OpenBVE...");
-                      LoadPlugins(host, fs, options);
+                      LoadPlugins(host, fs, options, renderer);
 
                       onProgress("4/4 Memuat rute & objek 3D...");
                       currentRoute = CreateCurrentRoute(host, renderer, options, fs);
@@ -2977,7 +3036,7 @@ jobs:
                       Resize(1280, 720);
                   }}
 
-                  private static void LoadPlugins(HostInterface h, FileSystem fs, BaseOptions opts)
+                  private static void LoadPlugins(HostInterface h, FileSystem fs, BaseOptions opts, BaseRenderer ren)
                   {{
                       texPlugins.Clear();
                       objPlugins.Clear();

@@ -155,7 +155,7 @@ jobs:
               fname = f"{lid}.{lver}.nupkg"
               urllib.request.urlretrieve(f"https://api.nuget.org/v3-flatcontainer/{lid}/{lver}/{fname}", f"/tmp/nuget-cache/{fname}")
           EOF
-          cat << 'EOF' > /tmp/NuGet.Config
+          cat << 'EOF' > /tmp/openbve-nuget.config
           <?xml version="1.0" encoding="utf-8"?>
           <configuration>
             <packageSources>
@@ -166,7 +166,7 @@ jobs:
           EOF
           curl -sL https://dist.nuget.org/win-x86-commandline/latest/nuget.exe -o /tmp/nuget.exe
           SLN_FILE=$(find src-openbve -name "OpenBVE.sln" | head -n 1)
-          mono /tmp/nuget.exe restore "$SLN_FILE" -ConfigFile /tmp/NuGet.Config -PackagesDirectory src-openbve/packages -NonInteractive
+          mono /tmp/nuget.exe restore "$SLN_FILE" -ConfigFile /tmp/openbve-nuget.config -PackagesDirectory src-openbve/packages -NonInteractive
 
       - name: Buat OpenBveEngineBridge via Reflection & Cek API
         run: |
@@ -311,7 +311,8 @@ jobs:
                   foreach (var p in bestCtor.GetParameters().Skip(4))
                       args.Add($"({FormatType(p.ParameterType)}?)null!");
 
-                  return $@"using var bmp = global::Android.Graphics.BitmapFactory.DecodeFile(path);
+                  return $@"using var decOpts = new global::Android.Graphics.BitmapFactory.Options {{ InPremultiplied = false }};
+                      using var bmp = global::Android.Graphics.BitmapFactory.DecodeFile(path, decOpts);
                       if (bmp == null) return null;
                       int w = bmp.Width;
                       int h = bmp.Height;

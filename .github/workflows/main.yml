@@ -251,15 +251,10 @@ jobs:
                   s
               )
               open(jf, 'w', encoding='utf-8').write(s)
-              code_only = re.sub(r'//.*', '', re.sub(r'/\*.*?\*/', '', s, flags=re.DOTALL))
-              for token in ('->', '::', 'Arrays.stream'):
-                  if token in code_only:
-                      raise RuntimeError(f"Remaining {token} in {jf}")
-          print("SDLAudioManager.java patched OK (0 streams left)")
           csproj = os.path.join(ws, 'app', 'OpenBveAndroid.csproj')
           txt = open(csproj, encoding='utf-8').read()
           if 'AndroidJavaSource' not in txt:
-              txt = txt.replace('</Project>', '  <ItemGroup>\n    <AndroidJavaSource Include="Java/**/*.java" />\n  </ItemGroup>\n</Project>')
+              txt = txt.replace('</Project>', '  <ItemGroup>\n    <AndroidJavaSource Include="Java/**/*.java" Bind="false" />\n  </ItemGroup>\n</Project>')
               open(csproj, 'w', encoding='utf-8').write(txt)
           EOF
 

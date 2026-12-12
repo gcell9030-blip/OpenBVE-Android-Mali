@@ -1,7 +1,6 @@
 using System;
 using System.IO;
 using System.Text;
-using System.Threading.Tasks;
 using Android.App;
 using Android.Content.PM;
 using Android.Graphics;
@@ -189,9 +188,10 @@ namespace OpenBveAndroid
         {
             string baseExt = GetExternalFilesDir(null)?.AbsolutePath ?? FilesDir!.AbsolutePath;
             string dataDest = System.IO.Path.Combine(baseExt, "Data");
-            string marker = System.IO.Path.Combine(dataDest, ".extracted_v1");
+            string marker = System.IO.Path.Combine(dataDest, ".extracted_v2");
             if (!File.Exists(marker))
             {
+                Directory.CreateDirectory(dataDest);
                 CopyAssetFolder("Data", dataDest);
                 File.WriteAllText(marker, "ok");
             }
@@ -200,20 +200,30 @@ namespace OpenBveAndroid
 
         private void CopyAssetFolder(string assetPath, string destPath)
         {
-            string[]? items = Assets?.List(assetPath);
-            if (items == null || items.Length == 0)
-            {
-                Directory.CreateDirectory(System.IO.Path.GetDirectoryName(destPath)!);
-                using var src = Assets!.Open(assetPath);
-                using var dst = File.Create(destPath);
-                src.CopyTo(dst);
-            }
-            else
+            string[]? items = null;
+            try { items = Assets?.List(assetPath); } catch { }
+
+            if (items != null && items.Length > 0)
             {
                 Directory.CreateDirectory(destPath);
                 foreach (string item in items)
                 {
-                    CopyAssetFolder($"{assetPath}/{item}", System.IO.Path.Combine(destPath, item));
+                    string childAsset = string.IsNullOrEmpty(assetPath) ? item : $"{assetPath}/{item}";
+                    CopyAssetFolder(childAsset, System.IO.Path.Combine(destPath, item));
+                }
+            }
+            else
+            {
+                try
+                {
+                    using var src = Assets!.Open(assetPath);
+                    Directory.CreateDirectory(System.IO.Path.GetDirectoryName(destPath)!);
+                    using var dst = File.Create(destPath);
+                    src.CopyTo(dst);
+                }
+                catch
+                {
+                    Directory.CreateDirectory(destPath);
                 }
             }
         }

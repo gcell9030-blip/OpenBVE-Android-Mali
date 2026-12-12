@@ -1731,27 +1731,31 @@ jobs:
 
           for ogl_str_cs in glob.glob('src-openbve/source/LibRender2/**/OpenGlString.cs', recursive=True):
               ssrc = open(ogl_str_cs, encoding='utf-8', errors='ignore').read()
-              m_sctor = re.search(r'(?:public|internal|protected|private)\s+OpenGlString\s*\(\s*BaseRenderer\s+(\w+)\s*\)', ssrc)
-              if m_sctor:
-                  rparam = m_sctor.group(1)
-                  ssrc_new = re.sub(
-                      rf'\b{re.escape(rparam)}\.Fonts\.(\w+)',
-                      rf'({rparam}?.Fonts != null ? {rparam}.Fonts.\1 : null!)',
-                      ssrc
-                  )
-                  if ssrc_new != ssrc:
-                      open(ogl_str_cs, 'w', encoding='utf-8').write(ssrc_new)
+              ssrc_new = re.sub(
+                  r'\b([Rr]enderer)\.Fonts\.(\w+)',
+                  r'(\1?.Fonts != null ? \1.Fonts.\2 : null!)',
+                  ssrc
+              )
+              ssrc_new = re.sub(
+                  r'(public\s+(?:virtual\s+|override\s+)?void\s+Draw\s*\([^)]*\)\s*\{)',
+                  r'\1\n            if (Font == null || Renderer == null) return;',
+                  ssrc_new
+              )
+              if ssrc_new != ssrc:
+                  open(ogl_str_cs, 'w', encoding='utf-8').write(ssrc_new)
+                  print(f"Patched null-safe Fonts guard into: {ogl_str_cs}")
 
           for br_cs in br_files:
               bsrc = open(br_cs, encoding='utf-8', errors='ignore').read()
               bsrc_new = re.sub(
-                  r'(public\s+(?:virtual\s+)?void\s+Initialize\s*\(\s*\)\s*\{)',
+                  r'((?:public|protected|internal)\s+(?:virtual\s+)?void\s+Initialize\s*\(\s*\)\s*\{)',
                   rf'\1\n            if (this.Fonts == null) {{ try {{ this.Fonts = new LibRender2.Text.Fonts({fonts_ctor_args}); }} catch (System.Exception fex) {{ System.Console.WriteLine("Fonts init warning: " + fex); }} }}',
                   bsrc,
                   count=1
               )
               if bsrc_new != bsrc:
                   open(br_cs, 'w', encoding='utf-8').write(bsrc_new)
+                  print(f"Patched Fonts initialization into: {br_cs}")
 
           for csproj in glob.glob('src-openbve/source/Plugins/**/*.csproj', recursive=True):
               txt = open(csproj, encoding='utf-8').read()
@@ -2064,44 +2068,77 @@ jobs:
                   return sb.ToString();
               }
 
+              static string BuildMemberCreatorCode(Type targetType, string memberLabel)
+              {
+                  var ctor = targetType.GetConstructors(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)
+                      .OrderBy(c => c.GetParameters().Length)
+                      .FirstOrDefault();
+                  if (ctor == null) return "";
+
+                  var args = new List<string>();
+                  foreach (var p in ctor.GetParameters())
+                  {
+                      string tn = p.ParameterType.Name;
+                      if (tn == "HostInterface") args.Add("h");
+                      else if (tn == "BaseRenderer") args.Add("this");
+                      else if (tn == "BaseOptions") args.Add("opts");
+                      else if (tn == "FileSystem") args.Add("fs");
+                      else if (p.ParameterType == typeof(string)) args.Add("\"SansSerif\"");
+                      else if (p.ParameterType == typeof(bool)) args.Add("false");
+                      else if (p.ParameterType.IsValueType) args.Add($"System.Activator.CreateInstance(typeof({FormatType(p.ParameterType)}))");
+                      else args.Add("null");
+                  }
+                  return $"System.Activator.CreateInstance(typeof({FormatType(targetType)}), System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance, null, new object?[] {{ {string.Join(", ", args)} }}, null)";
+              }
+
               static string BuildRendererFieldInits(Type renType)
               {
                   var sb = new StringBuilder();
                   const BindingFlags flags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance;
 
+                  bool ShouldInitType(Type t) =>
+                      t.Name.Contains("Font", StringComparison.OrdinalIgnoreCase) ||
+                      t.Name == "Lighting" ||
+                      t.Name == "VisibleObjectLibrary";
+
                   foreach (var f in renType.GetFields(flags))
                   {
                       if (f.IsLiteral) continue;
                       Console.WriteLine($"[BaseRenderer field] {f.FieldType.FullName} {f.Name}");
-                      if (f.FieldType.Name == "Fonts" || f.FieldType.Name == "OpenGlFonts" || f.FieldType.Name == "Lighting" || f.FieldType.Name == "VisibleObjectLibrary")
+                      if (ShouldInitType(f.FieldType))
                       {
-                          var ctor = f.FieldType.GetConstructors(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)
-                              .OrderBy(c => c.GetParameters().Length)
-                              .FirstOrDefault();
-                          if (ctor != null)
+                          string createExpr = BuildMemberCreatorCode(f.FieldType, f.Name);
+                          if (!string.IsNullOrEmpty(createExpr))
                           {
-                              var args = new List<string>();
-                              foreach (var p in ctor.GetParameters())
-                              {
-                                  string tn = p.ParameterType.Name;
-                                  if (tn == "HostInterface") args.Add("h");
-                                  else if (tn == "BaseRenderer") args.Add("this");
-                                  else if (tn == "BaseOptions") args.Add("opts");
-                                  else if (tn == "FileSystem") args.Add("fs");
-                                  else if (p.ParameterType == typeof(string)) args.Add("\"SansSerif\"");
-                                  else if (p.ParameterType == typeof(bool)) args.Add("false");
-                                  else if (p.ParameterType.IsValueType) args.Add($"System.Activator.CreateInstance(typeof({FormatType(p.ParameterType)}))");
-                                  else args.Add("null");
-                              }
-                              string safeVar = new string(f.Name.Where(char.IsLetterOrDigit).ToArray());
+                              string safeVar = "fld_" + new string(f.Name.Where(char.IsLetterOrDigit).ToArray());
                               sb.AppendLine($"                try {{");
-                              sb.AppendLine($"                    var fld_{safeVar} = typeof({FormatType(renType)}).GetField(\"{f.Name}\", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);");
-                              sb.AppendLine($"                    if (fld_{safeVar} != null && fld_{safeVar}.GetValue(this) == null)");
+                              sb.AppendLine($"                    var {safeVar} = typeof({FormatType(renType)}).GetField(\"{f.Name}\", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);");
+                              sb.AppendLine($"                    if ({safeVar} != null && {safeVar}.GetValue(this) == null)");
                               sb.AppendLine($"                    {{");
-                              sb.AppendLine($"                        var val_{safeVar} = System.Activator.CreateInstance(typeof({FormatType(f.FieldType)}), System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance, null, new object?[] {{ {string.Join(", ", args)} }}, null);");
-                              sb.AppendLine($"                        fld_{safeVar}.SetValue(this, val_{safeVar});");
+                              sb.AppendLine($"                        {safeVar}.SetValue(this, {createExpr});");
                               sb.AppendLine($"                    }}");
                               sb.AppendLine($"                }} catch (System.Exception ex_{safeVar}) {{ CrashLogger.Log(\"Init field {f.Name} warning: \" + ex_{safeVar}.Message); }}");
+                          }
+                      }
+                  }
+
+                  foreach (var p in renType.GetProperties(flags))
+                  {
+                      if (!p.CanWrite || p.GetIndexParameters().Length > 0) continue;
+                      Console.WriteLine($"[BaseRenderer prop] {p.PropertyType.FullName} {p.Name}");
+                      if (ShouldInitType(p.PropertyType))
+                      {
+                          string createExpr = BuildMemberCreatorCode(p.PropertyType, p.Name);
+                          if (!string.IsNullOrEmpty(createExpr))
+                          {
+                              string safeVar = "prop_" + new string(p.Name.Where(char.IsLetterOrDigit).ToArray());
+                              sb.AppendLine($"                try {{");
+                              sb.AppendLine($"                    var {safeVar} = typeof({FormatType(renType)}).GetProperty(\"{p.Name}\", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);");
+                              sb.AppendLine($"                    if ({safeVar} != null && {safeVar}.GetValue(this) == null)");
+                              sb.AppendLine($"                    {{");
+                              sb.AppendLine($"                        {safeVar}.SetValue(this, {createExpr});");
+                              sb.AppendLine($"                    }}");
+                              sb.AppendLine($"                }} catch (System.Exception ex_{safeVar}) {{ CrashLogger.Log(\"Init prop {p.Name} warning: \" + ex_{safeVar}.Message); }}");
                           }
                       }
                   }

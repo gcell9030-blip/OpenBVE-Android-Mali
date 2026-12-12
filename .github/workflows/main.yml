@@ -1795,8 +1795,6 @@ jobs:
 
           for ogl_str_cs in glob.glob('src-openbve/source/LibRender2/**/OpenGlString.cs', recursive=True):
               ssrc = open(ogl_str_cs, encoding='utf-8', errors='ignore').read()
-              print("=== OpenGlString.cs (before patch) ===")
-              print(ssrc)
               ssrc_new = wrap_ctor_bodies(ssrc, 'OpenGlString')
               ssrc_new = re.sub(
                   r'\b([Rr]enderer)\.Fonts\.(\w+)',
@@ -1820,6 +1818,25 @@ jobs:
               if ssrc_new != ssrc:
                   open(ogl_str_cs, 'w', encoding='utf-8').write(ssrc_new)
                   print(f"Patched null-safe ctors & Draw guard into: {ogl_str_cs}")
+
+          for prim_cs in glob.glob('src-openbve/source/LibRender2/Primitives/*.cs', recursive=True):
+              psrc = open(prim_cs, encoding='utf-8', errors='ignore').read()
+              cname = os.path.splitext(os.path.basename(prim_cs))[0]
+              psrc_new = wrap_ctor_bodies(psrc, cname)
+              fld_matches = re.findall(
+                  r'\b(?:private|internal|protected|public)\s+(?:readonly\s+)?(?:VertexArrayObject|BaseRenderer|Shader)\s+(\w+)\s*;',
+                  psrc_new
+              )
+              if fld_matches:
+                  p_guards = " || ".join(f"this.{fn} == null" for fn in fld_matches)
+                  psrc_new = re.sub(
+                      r'(public\s+(?:virtual\s+|override\s+)?void\s+Draw\s*\([^)]*\)\s*\{)',
+                      rf'\1\n            if ({p_guards}) return;',
+                      psrc_new
+                  )
+              if psrc_new != psrc:
+                  open(prim_cs, 'w', encoding='utf-8').write(psrc_new)
+                  print(f"Patched null-safe primitive ctors & Draw guard into: {prim_cs}")
 
           for br_cs in br_files:
               bsrc = open(br_cs, encoding='utf-8', errors='ignore').read()

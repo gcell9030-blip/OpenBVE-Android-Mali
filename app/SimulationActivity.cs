@@ -315,8 +315,9 @@ namespace OpenBveAndroid
                 }
                 catch (System.Exception ex)
                 {
-                    CrashLogger.Log("LOAD_FAIL: " + ex);
-                    activity.UpdateLoadingStatus("Gagal memuat simulasi:\n" + ex.Message, true);
+                    string extra = ex is System.TypeLoadException tle ? $" [TypeName={tle.TypeName}]" : "";
+                    CrashLogger.Log("LOAD_FAIL" + extra + ": " + ex);
+                    activity.UpdateLoadingStatus("Gagal memuat simulasi:\n" + ex.Message + extra, true);
                 }
             }
 

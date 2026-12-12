@@ -171,16 +171,28 @@ jobs:
                   raise FileNotFoundError(f"Could not find {pattern}")
               return matches[0]
 
+          opentk_dlls = glob.glob('src-openbve/packages/**/OpenTK*.dll', recursive=True)
+          print("Found OpenTK DLLs:", opentk_dlls)
+          csproj_path = 'app/OpenBveAndroid.csproj'
+          csproj_txt = open(csproj_path, encoding='utf-8').read()
+          refs = []
+          for dll in opentk_dlls:
+              abs_dll = os.path.abspath(dll)
+              name = os.path.splitext(os.path.basename(dll))[0]
+              if name not in csproj_txt:
+                  refs.append(f'    <Reference Include="{name}"><HintPath>{abs_dll}</HintPath></Reference>')
+          if refs:
+              csproj_txt = csproj_txt.replace('</Project>', '  <ItemGroup>\n' + '\n'.join(refs) + '\n  </ItemGroup>\n</Project>')
+              open(csproj_path, 'w', encoding='utf-8').write(csproj_txt)
+
           host_file = find_file('src-openbve/source/**/HostInterface.cs')
           fs_file = find_file('src-openbve/source/**/FileSystem.cs')
           renderer_file = find_file('src-openbve/source/LibRender2/**/BaseRenderer.cs')
-          route_iface_file = find_file('src-openbve/source/**/RouteInterface.cs')
           curr_route_file = find_file('src-openbve/source/RouteManager2/**/CurrentRoute.cs')
-
-          print("Found files:", host_file, fs_file, renderer_file, route_iface_file, curr_route_file)
 
           host_src = open(host_file, encoding='utf-8').read()
           host_ns = re.search(r'namespace\s+([\w.]+)', host_src).group(1)
+          host_usings = re.findall(r'^using\s+[\w.]+;', host_src, flags=re.MULTILINE)
 
           abs_methods = []
           for m in re.finditer(r'public\s+abstract\s+([\w<>\[\],\.\?\s]+?)\s+(\w+)\s*\(([^)]*)\)\s*;', host_src):
@@ -213,20 +225,12 @@ jobs:
           else:
               ren_ctor = "public AndroidRenderer(HostInterface h, FileSystem fs) : base(h, fs) { }"
 
-          rs_m = re.search(r'public\s+(abstract|virtual)\s+void\s+RenderScene\s*\(([^)]*)\)', ren_src)
-          if rs_m:
-              rs_kind, rs_params = rs_m.group(1), rs_m.group(2).strip()
-              rs_args = ", ".join(p.strip().split()[-1] for p in rs_params.split(',') if p.strip())
-              if rs_kind == 'abstract':
-                  ren_render = f'''public override void RenderScene({rs_params})
-                      {{
-                          VisibleObjects.RenderOpaqueFaces(TimeElapsed);
-                          VisibleObjects.RenderAlphaFaces(TimeElapsed);
-                      }}'''
-              else:
-                  ren_render = f"public override void RenderScene({rs_params}) {{ base.RenderScene({rs_args}); }}"
-          else:
-              ren_render = "public override void RenderScene(double TimeElapsed) { }"
+          ren_abs = []
+          for m in re.finditer(r'public\s+abstract\s+([\w<>\[\],\.\?\s]+?)\s+(\w+)\s*\(([^)]*)\)\s*;', ren_src):
+              ret_type, name, params = m.group(1).strip(), m.group(2).strip(), m.group(3).strip()
+              body = " return default!;" if ret_type != "void" else ""
+              ren_abs.append(f"            public override {ret_type} {name}({params}) {{{body} }}")
+          ren_overrides = "\n".join(ren_abs)
 
           cr_src = open(curr_route_file, encoding='utf-8').read()
           if re.search(r'public\s+CurrentRoute\s*\(\s*HostInterface\s+\w+\s*,\s*BaseRenderer', cr_src):
@@ -234,11 +238,19 @@ jobs:
           else:
               cr_init = "currentRoute = new CurrentRoute(renderer);"
 
-          ri_src = open(route_iface_file, encoding='utf-8').read()
-          lr_m = re.search(r'bool\s+LoadRoute\s*\(([^)]*)\)', ri_src)
-          print("LoadRoute signature:", lr_m.group(0) if lr_m else "not found")
+          extra_usings = "\n".join(sorted(set(host_usings + [
+              "using OpenBveApi;",
+              "using OpenBveApi.FileSystem;",
+              f"using {host_ns};",
+              "using OpenBveApi.Objects;",
+              "using OpenBveApi.Routes;",
+              "using OpenBveApi.Sounds;",
+              "using OpenBveApi.Textures;",
+              "using OpenBveApi.Trains;",
+          ])))
 
-          bridge_cs = f'''using System;
+          bridge_cs = f'''#nullable enable
+          using System;
           using System.Collections.Generic;
           using System.IO;
           using System.Linq;
@@ -246,13 +258,7 @@ jobs:
           using System.Runtime.InteropServices;
           using System.Text;
           using Android.Opengl;
-          using OpenBveApi;
-          using OpenBveApi.FileSystem;
-          using {host_ns};
-          using OpenBveApi.Objects;
-          using OpenBveApi.Routes;
-          using OpenBveApi.Sounds;
-          using OpenBveApi.Textures;
+          {extra_usings}
           using OpenTK;
           using OpenTK.Graphics;
           using OpenTK.Graphics.OpenGL;
@@ -266,6 +272,7 @@ jobs:
               {{
                   public static bool IsReady {{ get; private set; }}
                   private static IGraphicsContext? glContext;
+                  private static IntPtr libGlHandle;
                   private static AndroidHost? host;
                   private static AndroidRenderer? renderer;
                   private static CurrentRoute? currentRoute;
@@ -280,12 +287,18 @@ jobs:
                   public static void InitOpenGlContext()
                   {{
                       if (glContext != null) return;
+                      NativeLibrary.TryLoad("libGL.so", out libGlHandle);
+                      try {{ Toolkit.Init(new ToolkitOptions {{ Backend = PlatformBackend.PreferNative }}); }} catch {{ }}
+
                       var eglCtx = EGL14.EglGetCurrentContext();
                       var handle = new ContextHandle(eglCtx != null ? eglCtx.Handle : new IntPtr(1));
                       glContext = new GraphicsContext(handle, name =>
                       {{
                           IntPtr p = Gl4esGetProcAddress(name);
-                          return p != IntPtr.Zero ? p : EGL14.EglGetProcAddress(name);
+                          if (p != IntPtr.Zero) return p;
+                          if (libGlHandle != IntPtr.Zero && NativeLibrary.TryGetExport(libGlHandle, name, out IntPtr sym))
+                              return sym;
+                          return EGL14.EglGetProcAddress(name);
                       }}, () => handle);
                       glContext.MakeCurrent(null);
                       glContext.LoadAll();
@@ -430,7 +443,7 @@ jobs:
                   private class AndroidRenderer : BaseRenderer
                   {{
                       {ren_ctor}
-                      {ren_render}
+          {ren_overrides}
                   }}
 
                   private class AndroidHost : HostInterface
@@ -447,12 +460,12 @@ jobs:
                           sounds = s;
                       }}
 
-                      public override bool LoadTexture(ref Texture Texture, OpenGlTextureWrapMode WrapMode)
+                      public override bool LoadTexture(ref OpenBveApi.Textures.Texture Texture, OpenGlTextureWrapMode WrapMode)
                       {{
                           return Renderer != null && Renderer.TextureManager.LoadTexture(ref Texture, WrapMode, DateTime.Now, 0);
                       }}
 
-                      public override bool LoadTexture(string Path, TextureParameters Parameters, out Texture Texture)
+                      public override bool LoadTexture(string Path, TextureParameters Parameters, out OpenBveApi.Textures.Texture Texture)
                       {{
                           Texture = null!;
                           foreach (var p in textures)

@@ -731,6 +731,69 @@ def find_matching_delim(s, open_idx, open_ch, close_ch):
         i += 1
     return -1
 
+
+def find_matching_brace_cs(s, open_idx):
+    depth = 0
+    i = open_idx
+    n = len(s)
+    in_line_c = False
+    in_block_c = False
+    in_vstr = False
+    in_str = False
+    in_char = False
+    esc = False
+    while i < n:
+        ch = s[i]
+        nxt = s[i + 1] if i + 1 < n else ''
+        if in_line_c:
+            if ch == '\n':
+                in_line_c = False
+        elif in_block_c:
+            if ch == '*' and nxt == '/':
+                in_block_c = False
+                i += 1
+        elif in_vstr:
+            if ch == '"' and nxt == '"':
+                i += 1
+            elif ch == '"':
+                in_vstr = False
+        elif in_str:
+            if esc:
+                esc = False
+            elif ch == '\\':
+                esc = True
+            elif ch == '"':
+                in_str = False
+        elif in_char:
+            if esc:
+                esc = False
+            elif ch == '\\':
+                esc = True
+            elif ch == "'":
+                in_char = False
+        else:
+            if ch == '/' and nxt == '/':
+                in_line_c = True
+                i += 1
+            elif ch == '/' and nxt == '*':
+                in_block_c = True
+                i += 1
+            elif ch == '@' and nxt == '"':
+                in_vstr = True
+                i += 1
+            elif ch == '"':
+                in_str = True
+            elif ch == "'":
+                in_char = True
+            elif ch == '{':
+                depth += 1
+            elif ch == '}':
+                depth -= 1
+                if depth == 0:
+                    return i
+        i += 1
+    return -1
+
 def wrap_ctor_bodies(code, class_name, extra_recovery=""):
     pat = re.compile(rf'(?:^|[;\}}\s])(?:(?:public|internal|protected|private)\s+)?(?:unsafe\s+)?{class_name}\s*\(')
     pos = 0
@@ -1083,7 +1146,7 @@ for br_cs in br_files:
         m_uvd = re.search(r'public\s+(?:virtual\s+|override\s+)?void\s+UpdateViewingDistances\s*\([^)]*\)\s*\{', bsrc_new)
         if m_uvd:
             ob_uvd = bsrc_new.find('{', m_uvd.start())
-            cb_uvd = find_matching_delim(bsrc_new, ob_uvd, '{', '}')
+            cb_uvd = find_matching_brace_cs(bsrc_new, ob_uvd)
             if cb_uvd > ob_uvd:
                 bsrc_new = bsrc_new[:cb_uvd] + '\n            } catch (System.Exception _uvdEx) { AndroidBrTrace("UpdateViewingDistances inner warning: " + _uvdEx.Message); }\n        ' + bsrc_new[cb_uvd:]
     if bsrc_new != bsrc:
@@ -1091,68 +1154,6 @@ for br_cs in br_files:
 
 
 
-
-def find_matching_brace_cs(s, open_idx):
-    depth = 0
-    i = open_idx
-    n = len(s)
-    in_line_c = False
-    in_block_c = False
-    in_vstr = False
-    in_str = False
-    in_char = False
-    esc = False
-    while i < n:
-        ch = s[i]
-        nxt = s[i + 1] if i + 1 < n else ''
-        if in_line_c:
-            if ch == '\n':
-                in_line_c = False
-        elif in_block_c:
-            if ch == '*' and nxt == '/':
-                in_block_c = False
-                i += 1
-        elif in_vstr:
-            if ch == '"' and nxt == '"':
-                i += 1
-            elif ch == '"':
-                in_vstr = False
-        elif in_str:
-            if esc:
-                esc = False
-            elif ch == '\\':
-                esc = True
-            elif ch == '"':
-                in_str = False
-        elif in_char:
-            if esc:
-                esc = False
-            elif ch == '\\':
-                esc = True
-            elif ch == "'":
-                in_char = False
-        else:
-            if ch == '/' and nxt == '/':
-                in_line_c = True
-                i += 1
-            elif ch == '/' and nxt == '*':
-                in_block_c = True
-                i += 1
-            elif ch == '@' and nxt == '"':
-                in_vstr = True
-                i += 1
-            elif ch == '"':
-                in_str = True
-            elif ch == "'":
-                in_char = True
-            elif ch == '{':
-                depth += 1
-            elif ch == '}':
-                depth -= 1
-                if depth == 0:
-                    return i
-        i += 1
-    return -1
 
 def split_top_level_cs_statements(body):
     spans = []

@@ -1083,7 +1083,7 @@ for br_cs in br_files:
         m_uvd = re.search(r'public\s+(?:virtual\s+|override\s+)?void\s+UpdateViewingDistances\s*\([^)]*\)\s*\{', bsrc_new)
         if m_uvd:
             ob_uvd = bsrc_new.find('{', m_uvd.start())
-            cb_uvd = find_matching_brace_cs(bsrc_new, ob_uvd)
+            cb_uvd = find_matching_delim(bsrc_new, ob_uvd, '{', '}')
             if cb_uvd > ob_uvd:
                 bsrc_new = bsrc_new[:cb_uvd] + '\n            } catch (System.Exception _uvdEx) { AndroidBrTrace("UpdateViewingDistances inner warning: " + _uvdEx.Message); }\n        ' + bsrc_new[cb_uvd:]
     if bsrc_new != bsrc:

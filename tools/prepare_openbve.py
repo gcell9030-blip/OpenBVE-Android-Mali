@@ -1136,19 +1136,19 @@ for br_cs in br_files:
         bsrc_new
     )
     bsrc_new = re.sub(r'\bDefaultShader\.((?:Activate|Deactivate|Dispose|Set\w+)\s*\()', r'DefaultShader?.\1', bsrc_new)
-    bsrc_new = re.sub(
-        r'(public\s+(?:virtual\s+|override\s+)?void\s+UpdateViewingDistances\s*\([^)]*\)\s*\{)',
-        r'\1\n            if (this.Camera == null || this.VisibleObjects == null) return;\n            try {',
-        bsrc_new,
-        count=1
-    )
-    if 'if (this.Camera == null || this.VisibleObjects == null) return;\n            try {' in bsrc_new:
-        m_uvd = re.search(r'public\s+(?:virtual\s+|override\s+)?void\s+UpdateViewingDistances\s*\([^)]*\)\s*\{', bsrc_new)
+    if 'public virtual void UpdateViewingDistances(' in bsrc_new:
+        m_uvd = re.search(r'(?:public|protected|internal)\s+(?:virtual\s+|override\s+)?void\s+UpdateViewingDistances\s*\([^)]*\)\s*\{', bsrc_new)
         if m_uvd:
             ob_uvd = bsrc_new.find('{', m_uvd.start())
             cb_uvd = find_matching_brace_cs(bsrc_new, ob_uvd)
             if cb_uvd > ob_uvd:
-                bsrc_new = bsrc_new[:cb_uvd] + '\n            } catch (System.Exception _uvdEx) { AndroidBrTrace("UpdateViewingDistances inner warning: " + _uvdEx.Message); }\n        ' + bsrc_new[cb_uvd:]
+                body_uvd = bsrc_new[ob_uvd + 1:cb_uvd]
+                wrapped_uvd = (
+                    '\n            if (this.Camera == null || this.VisibleObjects == null) return;\n'
+                    '            try {' + body_uvd +
+                    '\n            } catch (System.Exception _uvdEx) { AndroidBrTrace("UpdateViewingDistances inner warning: " + _uvdEx.Message); }\n        '
+                )
+                bsrc_new = bsrc_new[:ob_uvd + 1] + wrapped_uvd + bsrc_new[cb_uvd:]
     if bsrc_new != bsrc:
         open(br_cs, 'w', encoding='utf-8').write(bsrc_new)
 

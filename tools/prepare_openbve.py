@@ -368,22 +368,25 @@ for cs_file in glob.glob('src-openbve/source/**/*.cs', recursive=True):
         public static object AndroidFallbackRoute;
         public static System.IO.Stream AndroidOpenShaderStream(string resName, System.IO.Stream existing)
         {
-            if (existing != null) return existing;
             try
             {
                 string[] parts = (resName ?? "").Split('.');
                 string fname = parts.Length >= 2 ? (parts[parts.Length - 2] + "." + parts[parts.Length - 1]) : (resName ?? "");
-                string[] candidates = new string[]
+                if (fname.Equals("default.vert", System.StringComparison.OrdinalIgnoreCase) ||
+                    fname.Equals("default.frag", System.StringComparison.OrdinalIgnoreCase))
                 {
-                    "/storage/emulated/0/Android/data/com.custom.openbve/files/Data/Shaders/" + fname,
-                    System.IO.Path.Combine(System.Environment.GetFolderPath(System.Environment.SpecialFolder.Personal), "../files/Data/Shaders", fname),
-                    System.IO.Path.Combine(System.Environment.GetFolderPath(System.Environment.SpecialFolder.Personal), "Data/Shaders", fname)
-                };
-                foreach (string c in candidates)
-                    if (System.IO.File.Exists(c)) return System.IO.File.OpenRead(c);
+                    string[] candidates = new string[]
+                    {
+                        "/storage/emulated/0/Android/data/com.custom.openbve/files/Data/Shaders/" + fname,
+                        System.IO.Path.Combine(System.Environment.GetFolderPath(System.Environment.SpecialFolder.Personal), "../files/Data/Shaders", fname),
+                        System.IO.Path.Combine(System.Environment.GetFolderPath(System.Environment.SpecialFolder.Personal), "Data/Shaders", fname)
+                    };
+                    foreach (string c in candidates)
+                        if (System.IO.File.Exists(c)) return System.IO.File.OpenRead(c);
+                }
             }
             catch { }
-            return null;
+            return existing;
         }''',
                 patched,
                 count=1
@@ -1189,7 +1192,7 @@ for br_cs in br_files:
                 wrapped_uvd = (
                     '\n            if (this.Camera == null || this.VisibleObjects == null) return;\n'
                     '            try {' + body_uvd +
-                    '\n            } catch (System.Exception _uvdEx) { AndroidBrTrace("UpdateViewingDistances inner warning: " + _uvdEx.Message); }\n        '
+                    '\n            } catch (System.Exception _uvdEx) { AndroidBrTrace("UpdateViewingDistances inner warning: " + _uvdEx.ToString()); }\n        '
                 )
                 bsrc_new = bsrc_new[:ob_uvd + 1] + wrapped_uvd + bsrc_new[cb_uvd:]
     if bsrc_new != bsrc:

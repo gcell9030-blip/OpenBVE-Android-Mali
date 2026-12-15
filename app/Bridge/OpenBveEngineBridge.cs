@@ -590,7 +590,7 @@ namespace OpenBveAndroid
             {
                 CrashLogger.Log("Step 4c UpdateViewingDistances warning: " + uvdEx.GetType().Name + ": " + uvdEx.Message + "\n" + uvdEx.StackTrace);
             }
-            if (CountVisibleObjects(_renderer.VisibleObjects) == 0)
+            if (CountVisibleFaces(_renderer.VisibleObjects) == 0)
             {
                 PopulateVisibleObjectsFallback(_renderer, _currentRoute, viewDist);
             }
@@ -795,7 +795,7 @@ namespace OpenBveAndroid
                 _renderer.UpdateViewingDistances(vd);
             }
             catch { }
-            if (CountVisibleObjects(_renderer.VisibleObjects) == 0)
+            if (CountVisibleFaces(_renderer.VisibleObjects) == 0)
             {
                 PopulateVisibleObjectsFallback(_renderer, _currentRoute, vd);
             }
@@ -841,7 +841,7 @@ namespace OpenBveAndroid
             }
         }
 
-        private static int CountVisibleObjects(object? vis)
+        private static int CountVisibleFaces(object? vis)
         {
             if (vis == null) return 0;
             const BindingFlags flags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance;
@@ -850,6 +850,7 @@ namespace OpenBveAndroid
             {
                 foreach (var f in t.GetFields(flags | BindingFlags.DeclaredOnly))
                 {
+                    if (!f.Name.Contains("Face", StringComparison.OrdinalIgnoreCase)) continue;
                     try
                     {
                         if (f.GetValue(vis) is ICollection col)
@@ -962,7 +963,13 @@ namespace OpenBveAndroid
                             var callArgs = new object?[ps.Length];
                             callArgs[0] = objState;
                             for (int i = 1; i < ps.Length; i++)
-                                callArgs[i] = ps[i].ParameterType.IsValueType ? Activator.CreateInstance(ps[i].ParameterType) : null;
+                            {
+                                var pt = ps[i].ParameterType;
+                                if (pt.IsEnum)
+                                    callArgs[i] = Enum.ToObject(pt, srcName.Contains("Dynamic", StringComparison.OrdinalIgnoreCase) ? 2 : 1);
+                                else
+                                    callArgs[i] = pt.IsValueType ? Activator.CreateInstance(pt) : null;
+                            }
                             mShow.Invoke(vis, callArgs);
                             added++;
                             srcAdded++;

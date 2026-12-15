@@ -602,7 +602,7 @@ class Program
 
         Directory.CreateDirectory(Path.Combine(ws, "app", "Bridge"));
         File.WriteAllText(Path.Combine(ws, "app", "Bridge", "AndroidOverrides.g.cs"), $@"#nullable enable
-#pragma warning disable CS0612, CS0618
+#pragma warning disable CS0612, CS0618\nusing System.Linq;
 namespace OpenBveAndroid
 {{
     public static partial class OpenBveEngineBridge

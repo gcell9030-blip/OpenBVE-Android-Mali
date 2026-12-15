@@ -246,7 +246,7 @@ for cs_file in glob.glob('src-openbve/source/**/*.cs', recursive=True):
     patched = strip_sync_names(orig)
     if '/Plugins/' in cs_file or '/LibRender2/' in cs_file or bname in ('BaseRenderer.cs', 'Shader.cs', 'AbstractShader.cs'):
         patched = expose_catch_exceptions(patched)
-    if bname == 'Shader.cs':
+    if '/LibRender2/' in cs_file or bname in ('Shader.cs', 'AbstractShader.cs'):
         patched = re.sub(
             r'GetManifestResourceStream\s*\(\s*([^)]+)\)',
             r'OpenBveApi.Hosts.HostInterface.AndroidOpenShaderStream(\1, GetManifestResourceStream(\1))',
@@ -1013,21 +1013,43 @@ for sh_cs in sorted(glob.glob('src-openbve/source/LibRender2/**/*Shader.cs', rec
                 \1''',
         shsrc_new
     )
-    # Wrap Activate() body in AbstractShader.cs / Shader.cs so if base fields are null on fallback, it binds GL.UseProgram safely
-    m_act = re.search(r'public\s+(?:virtual\s+|override\s+)?void\s+Activate\s*\(\s*\)\s*\{', shsrc_new)
+    # Wrap Activate() (both block { ... } and expression-bodied => ...;) in AbstractShader.cs / Shader.cs
+    m_act = re.search(r'public\s+(?:new\s+|sealed\s+|virtual\s+|override\s+)*void\s+Activate\s*\(\s*\)\s*(?:\{|=>)', shsrc_new)
     if m_act:
-        ob_a = shsrc_new.find('{', m_act.start())
-        cb_a = find_matching_brace_cs(shsrc_new, ob_a)
-        if cb_a > ob_a:
-            act_body = shsrc_new[ob_a + 1:cb_a]
-            safe_act = (
-                '\n            int _ah = GetShaderHandle();\n'
-                '            if (_ah <= 0) return;\n'
-                '            try {' + act_body + '\n            } catch { try { OpenTK.Graphics.OpenGL.GL.UseProgram(_ah); } catch { } }\n        '
-            )
-            shsrc_new = shsrc_new[:ob_a + 1] + safe_act + shsrc_new[cb_a:]
+        tok = shsrc_new[m_act.end() - 2:m_act.end()]
+        if tok.endswith('{'):
+            ob_a = m_act.end() - 1
+            cb_a = find_matching_brace_cs(shsrc_new, ob_a)
+            if cb_a > ob_a:
+                act_body = shsrc_new[ob_a + 1:cb_a]
+                safe_act = (
+                    '\n            int _ah = GetShaderHandle();\n'
+                    '            if (_ah <= 0) return;\n'
+                    '            try {' + act_body + '\n            } catch { try { OpenTK.Graphics.OpenGL.GL.UseProgram(_ah); } catch { } }\n        '
+                )
+                shsrc_new = shsrc_new[:ob_a + 1] + safe_act + shsrc_new[cb_a:]
+        else:
+            # Expression-bodied: public void Activate() => ...;
+            arrow_idx = m_act.end() - 2
+            semi_idx = shsrc_new.find(';', m_act.end())
+            if semi_idx > arrow_idx:
+                expr_body = shsrc_new[m_act.end():semi_idx].strip()
+                safe_act_expr = (
+                    '\n        {\n'
+                    '            int _ah = GetShaderHandle();\n'
+                    '            if (_ah <= 0) return;\n'
+                    f'            try {{ {expr_body}; }} catch {{ try {{ OpenTK.Graphics.OpenGL.GL.UseProgram(_ah); }} catch {{ }} }}\n'
+                    '        }'
+                )
+                shsrc_new = shsrc_new[:arrow_idx] + safe_act_expr + shsrc_new[semi_idx + 1:]
+    # Wrap Deactivate / Set* methods (both block and expression-bodied) so null uniform dictionaries never throw
     shsrc_new = re.sub(
-        r'(public\s+(?:virtual\s+|override\s+)?void\s+(?:Deactivate|SetCurrentProjectionMatrix|SetCurrentModelViewMatrix|SetCurrentTextureMatrix|SetMaterialAmbient|SetMaterialDiffuse|SetMaterialSpecular|SetMaterialEmission|SetMaterialShininess|SetIsLight|SetLightPosition|SetLightAmbient|SetLightDiffuse|SetLightSpecular|SetLightModel|SetTexture|SetBrightness|SetOpacity|SetFog)\s*\([^)]*\)\s*\{)',
+        r'(public\s+(?:new\s+|sealed\s+|virtual\s+|override\s+)*void\s+(?:Deactivate|SetCurrentProjectionMatrix|SetCurrentModelViewMatrix|SetCurrentTextureMatrix|SetMaterialAmbient|SetMaterialDiffuse|SetMaterialSpecular|SetMaterialEmission|SetMaterialShininess|SetIsLight|SetLightPosition|SetLightAmbient|SetLightDiffuse|SetLightSpecular|SetLightModel|SetTexture|SetBrightness|SetOpacity|SetFog)\s*\([^)]*\))\s*=>\s*([^;]+);',
+        r'\1 { if (GetShaderHandle() <= 0) return; try { \2; } catch { } }',
+        shsrc_new
+    )
+    shsrc_new = re.sub(
+        r'(public\s+(?:new\s+|sealed\s+|virtual\s+|override\s+)*void\s+(?:Deactivate|SetCurrentProjectionMatrix|SetCurrentModelViewMatrix|SetCurrentTextureMatrix|SetMaterialAmbient|SetMaterialDiffuse|SetMaterialSpecular|SetMaterialEmission|SetMaterialShininess|SetIsLight|SetLightPosition|SetLightAmbient|SetLightDiffuse|SetLightSpecular|SetLightModel|SetTexture|SetBrightness|SetOpacity|SetFog)\s*\([^)]*\)\s*\{)',
         r'\1\n            if (GetShaderHandle() <= 0) return;',
         shsrc_new
     )
@@ -1156,8 +1178,8 @@ for br_cs in br_files:
         bsrc_new
     )
     bsrc_new = re.sub(r'\bDefaultShader\.((?:Activate|Deactivate|Dispose|Set\w+)\s*\()', r'DefaultShader?.\1', bsrc_new)
-    if 'public virtual void UpdateViewingDistances(' in bsrc_new:
-        m_uvd = re.search(r'(?:public|protected|internal)\s+(?:virtual\s+|override\s+)?void\s+UpdateViewingDistances\s*\([^)]*\)\s*\{', bsrc_new)
+    if 'UpdateViewingDistances(' in bsrc_new:
+        m_uvd = re.search(r'(?:public|protected|internal)\s+(?:new\s+|sealed\s+|virtual\s+|override\s+)*void\s+UpdateViewingDistances\s*\([^)]*\)\s*\{', bsrc_new)
         if m_uvd:
             ob_uvd = bsrc_new.find('{', m_uvd.start())
             cb_uvd = find_matching_brace_cs(bsrc_new, ob_uvd)

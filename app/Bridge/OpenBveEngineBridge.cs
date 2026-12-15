@@ -970,6 +970,22 @@ namespace OpenBveAndroid
                     }
                     if (srcAdded > 0) foundSources.Add($"{srcName}:{srcAdded}");
                 }
+                if (added > 0)
+                {
+                    foreach (var um in vis.GetType().GetMethods(bf))
+                    {
+                        if (um.DeclaringType == typeof(object) || um.IsSpecialName) continue;
+                        if (!um.Name.StartsWith("Update", StringComparison.OrdinalIgnoreCase) &&
+                            !um.Name.StartsWith("Sort", StringComparison.OrdinalIgnoreCase)) continue;
+                        var ups = um.GetParameters();
+                        try
+                        {
+                            if (ups.Length == 0) um.Invoke(vis, null);
+                            else if (ups.Length == 1 && ups[0].ParameterType == typeof(double)) um.Invoke(vis, new object[] { 0.0 });
+                        }
+                        catch { }
+                    }
+                }
                 CrashLogger.Log($"PopulateVisibleObjectsFallback: injected {added} ObjectStates [{string.Join(", ", foundSources)}] -> Vis=[{DescribeCollections(vis)}]");
             }
             catch (Exception fbEx)

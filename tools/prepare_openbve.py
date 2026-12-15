@@ -246,12 +246,13 @@ for cs_file in glob.glob('src-openbve/source/**/*.cs', recursive=True):
     patched = strip_sync_names(orig)
     if '/Plugins/' in cs_file or '/LibRender2/' in cs_file or bname in ('BaseRenderer.cs', 'Shader.cs', 'AbstractShader.cs'):
         patched = expose_catch_exceptions(patched)
-    if '/LibRender2/' in cs_file or bname in ('Shader.cs', 'AbstractShader.cs'):
+    if bname == 'Shader.cs':
         patched = re.sub(
-            r'GetManifestResourceStream\s*\(\s*([^)]+)\)',
+            r'(?<!\.)\bGetManifestResourceStream\s*\(\s*([^)]+)\)',
             r'OpenBveApi.Hosts.HostInterface.AndroidOpenShaderStream(\1, GetManifestResourceStream(\1))',
             patched
         )
+    if '/LibRender2/' in cs_file or bname in ('Shader.cs', 'AbstractShader.cs'):
         # Balanced-parentheses replacement for GL.ShaderSource(arg1, arg2) so nested calls like sb.ToString() are handled cleanly
         ss_pat = re.compile(r'(?:\b(?:OpenTK\.Graphics\.OpenGL\d*\.)?GL\.)?\bShaderSource\s*\(')
         ss_pos = 0

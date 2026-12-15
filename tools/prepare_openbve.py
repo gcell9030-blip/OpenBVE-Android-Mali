@@ -244,7 +244,7 @@ for cs_file in glob.glob('src-openbve/source/**/*.cs', recursive=True):
         continue
     orig = open(cs_file, encoding='utf-8', errors='ignore').read()
     patched = strip_sync_names(orig)
-    if '/Plugins/' in cs_file or bname in ('BaseRenderer.cs', 'Shader.cs'):
+    if '/Plugins/' in cs_file or '/LibRender2/' in cs_file or bname in ('BaseRenderer.cs', 'Shader.cs', 'AbstractShader.cs'):
         patched = expose_catch_exceptions(patched)
     if bname == 'Shader.cs':
         patched = re.sub(
@@ -253,7 +253,7 @@ for cs_file in glob.glob('src-openbve/source/**/*.cs', recursive=True):
             patched
         )
         # Balanced-parentheses replacement for GL.ShaderSource(arg1, arg2) so nested calls like sb.ToString() are handled cleanly
-        ss_pat = re.compile(r'(?:\b(?:OpenTK\.Graphics\.OpenGL\.)?GL\.)?\bShaderSource\s*\(')
+        ss_pat = re.compile(r'(?:\b(?:OpenTK\.Graphics\.OpenGL\d*\.)?GL\.)?\bShaderSource\s*\(')
         ss_pos = 0
         while True:
             m_ss = ss_pat.search(patched, ss_pos)
@@ -840,7 +840,7 @@ for any_sh_cs in glob.glob('src-openbve/source/LibRender2/Shaders/*.cs', recursi
         open(any_sh_cs, 'w', encoding='utf-8').write(s_mod)
 
 shader_handle_helpers = r'''
-        private int GetShaderHandle()
+        protected int GetShaderHandle()
         {
             string[] names = new string[] { "Handle", "handle", "Program", "program", "ShaderProgram", "shaderProgram" };
             for (System.Type t = this.GetType(); t != null; t = t.BaseType)
@@ -908,7 +908,7 @@ shader_handle_helpers = r'''
             catch { }
         }
 
-        private void SetShaderHandle(int val)
+        protected void SetShaderHandle(int val)
         {
             string[] names = new string[] { "Handle", "handle", "Program", "program", "ShaderProgram", "shaderProgram" };
             for (System.Type t = this.GetType(); t != null; t = t.BaseType)
@@ -989,12 +989,19 @@ shader_fallback_recovery = r'''
             }
 '''
 
-for sh_cs in glob.glob('src-openbve/source/LibRender2/**/Shader.cs', recursive=True):
+for sh_cs in sorted(glob.glob('src-openbve/source/LibRender2/**/*Shader.cs', recursive=True)):
     shsrc = open(sh_cs, encoding='utf-8', errors='ignore').read()
-    shsrc_with_helpers = re.sub(r'(\bclass\s+Shader\b[^{]*\{)', lambda m: m.group(1) + '\n' + shader_handle_helpers, shsrc, count=1)
-    shsrc_new = wrap_ctor_bodies(shsrc_with_helpers, 'Shader', shader_fallback_recovery)
+    b_sh = os.path.basename(sh_cs)
+    shsrc_new = shsrc
+    if b_sh == 'AbstractShader.cs':
+        shsrc_new = re.sub(r'(\bclass\s+AbstractShader\b[^{]*\{)', lambda m: m.group(1) + '\n' + shader_handle_helpers, shsrc_new, count=1)
+        shsrc_new = wrap_ctor_bodies(shsrc_new, 'AbstractShader')
+    elif b_sh == 'Shader.cs':
+        if 'GetShaderHandle' not in shsrc_new:
+            shsrc_new = re.sub(r'(\bclass\s+Shader\b[^{]*\{)', lambda m: m.group(1) + '\n' + shader_handle_helpers, shsrc_new, count=1)
+        shsrc_new = wrap_ctor_bodies(shsrc_new, 'Shader', shader_fallback_recovery)
     shsrc_new = re.sub(
-        r'((?:(?:OpenTK\.Graphics\.OpenGL\.)?GL\.)?\bLinkProgram\s*\(\s*(\w+)\s*\)\s*;)',
+        r'((?:(?:OpenTK\.Graphics\.OpenGL\d*\.)?GL\.)?\bLinkProgram\s*\(\s*(\w+)\s*\)\s*;)',
         r'''OpenTK.Graphics.OpenGL.GL.BindAttribLocation(\2, 0, "iPosition");
                 OpenTK.Graphics.OpenGL.GL.BindAttribLocation(\2, 1, "iNormal");
                 OpenTK.Graphics.OpenGL.GL.BindAttribLocation(\2, 2, "iUv");
@@ -1006,8 +1013,21 @@ for sh_cs in glob.glob('src-openbve/source/LibRender2/**/Shader.cs', recursive=T
                 \1''',
         shsrc_new
     )
+    # Wrap Activate() body in AbstractShader.cs / Shader.cs so if base fields are null on fallback, it binds GL.UseProgram safely
+    m_act = re.search(r'public\s+(?:virtual\s+|override\s+)?void\s+Activate\s*\(\s*\)\s*\{', shsrc_new)
+    if m_act:
+        ob_a = shsrc_new.find('{', m_act.start())
+        cb_a = find_matching_brace_cs(shsrc_new, ob_a)
+        if cb_a > ob_a:
+            act_body = shsrc_new[ob_a + 1:cb_a]
+            safe_act = (
+                '\n            int _ah = GetShaderHandle();\n'
+                '            if (_ah <= 0) return;\n'
+                '            try {' + act_body + '\n            } catch { try { OpenTK.Graphics.OpenGL.GL.UseProgram(_ah); } catch { } }\n        '
+            )
+            shsrc_new = shsrc_new[:ob_a + 1] + safe_act + shsrc_new[cb_a:]
     shsrc_new = re.sub(
-        r'(public\s+(?:virtual\s+|override\s+)?void\s+(?:Activate|Deactivate|SetCurrentProjectionMatrix|SetCurrentModelViewMatrix|SetCurrentTextureMatrix|SetMaterialAmbient|SetMaterialDiffuse|SetMaterialSpecular|SetMaterialEmission|SetMaterialShininess|SetIsLight|SetLightPosition|SetLightAmbient|SetLightDiffuse|SetLightSpecular|SetLightModel|SetTexture|SetBrightness|SetOpacity|SetFog)\s*\([^)]*\)\s*\{)',
+        r'(public\s+(?:virtual\s+|override\s+)?void\s+(?:Deactivate|SetCurrentProjectionMatrix|SetCurrentModelViewMatrix|SetCurrentTextureMatrix|SetMaterialAmbient|SetMaterialDiffuse|SetMaterialSpecular|SetMaterialEmission|SetMaterialShininess|SetIsLight|SetLightPosition|SetLightAmbient|SetLightDiffuse|SetLightSpecular|SetLightModel|SetTexture|SetBrightness|SetOpacity|SetFog)\s*\([^)]*\)\s*\{)',
         r'\1\n            if (GetShaderHandle() <= 0) return;',
         shsrc_new
     )

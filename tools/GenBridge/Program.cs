@@ -868,14 +868,18 @@ namespace OpenBveAndroid
                     global::OpenTK.Graphics.OpenGL.GL.LoadMatrix(ref view);
                     if (DefaultShader != null)
                     {{
-                        DefaultShader.Activate();
-                        DefaultShader.SetCurrentProjectionMatrix(CurrentProjectionMatrix);
-                        DefaultShader.SetCurrentModelViewMatrix(CurrentViewMatrix);
-                        DefaultShader.SetCurrentTextureMatrix(global::OpenBveApi.Math.Matrix4D.Identity);
-                        DefaultShader.SetTexture(0);
-                        DefaultShader.SetOpacity(1.0f);
-                        DefaultShader.SetBrightness(1.0f);
-                        DefaultShader.SetIsLight(false);
+                        try
+                        {{
+                            DefaultShader.Activate();
+                            DefaultShader.SetCurrentProjectionMatrix(CurrentProjectionMatrix);
+                            DefaultShader.SetCurrentModelViewMatrix(CurrentViewMatrix);
+                            DefaultShader.SetCurrentTextureMatrix(global::OpenBveApi.Math.Matrix4D.Identity);
+                            DefaultShader.SetTexture(0);
+                            DefaultShader.SetOpacity(1.0f);
+                            DefaultShader.SetBrightness(1.0f);
+                            DefaultShader.SetIsLight(false);
+                        }}
+                        catch {{ }}
                     }}
                 }}
 {renderBodyCode}
